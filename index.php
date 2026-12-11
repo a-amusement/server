@@ -103,7 +103,7 @@ ob_start();
     letter-spacing: -.02em;
     line-height: 1.2;
     margin-bottom: 1.1rem;
-    color: #fff;
+    color: var(--text);
   }
 
   .hero-tagline em {
@@ -198,7 +198,7 @@ ob_start();
     font-family: var(--font-head);
     font-size: clamp(1.1rem, 2.5vw, 1.5rem);
     font-weight: 600;
-    color: #fff;
+    color: var(--text);
     margin-bottom: .5rem;
   }
 
@@ -229,7 +229,7 @@ ob_start();
     font-family: var(--font-head);
     font-size: clamp(1.5rem, 3.5vw, 2.2rem);
     font-weight: 700;
-    color: #fff;
+    color: var(--text);
     letter-spacing: -.02em;
     margin-bottom: 1rem;
     line-height: 1.2;
@@ -278,7 +278,7 @@ ob_start();
     font-family: var(--font-head);
     font-size: 1rem;
     font-weight: 600;
-    color: #fff;
+    color: var(--text);
     margin-bottom: .4rem;
   }
 
@@ -287,55 +287,6 @@ ob_start();
     font-size: .875rem;
     line-height: 1.55;
   }
-
-  /* ── INTEGRATIONS ── */
-  .integrations-section {
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
-  }
-
-  .integrations-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 1rem;
-    margin-top: 0;
-  }
-
-  .integration-pill {
-    display: flex;
-    align-items: center;
-    gap: .6rem;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    padding: .6rem 1.25rem .6rem .75rem;
-    font-family: var(--font-head);
-    font-size: .875rem;
-    font-weight: 500;
-    color: var(--text);
-    transition: border-color .15s;
-  }
-  .integration-pill:hover { border-color: var(--violet-lt); color: #fff; }
-
-  .integration-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
-
-  .dot-live    { background: var(--mint); box-shadow: 0 0 6px var(--mint-dk); }
-  .dot-soon    { background: var(--violet-lt); }
-
-  .integration-status {
-    font-size: .7rem;
-    font-weight: 600;
-    letter-spacing: .05em;
-    text-transform: uppercase;
-    margin-left: .25rem;
-  }
-  .status-live { color: var(--mint); }
-  .status-soon { color: var(--violet-lt); }
 
   /* ── CTA ── */
   .cta-section {
@@ -360,7 +311,7 @@ ob_start();
     font-family: var(--font-head);
     font-size: clamp(1.5rem, 3vw, 2rem);
     font-weight: 700;
-    color: #fff;
+    color: var(--text);
     margin-bottom: .75rem;
     position: relative;
   }
@@ -412,6 +363,7 @@ ob_start();
   html[data-scheme="light"] .hero::after { opacity: 0; }
   html[data-scheme="light"] .btn-primary { color: #fff; background: var(--violet); box-shadow: 0 0 24px rgba(123,94,167,.3); }
   html[data-scheme="light"] .btn-primary:hover { background: var(--violet-lt); }
+  html[data-scheme="light"] .hero-tagline em { color: var(--mint-dk); }
 
   @media (prefers-reduced-motion: reduce) {
     .hero::before { animation: none; }
@@ -442,7 +394,7 @@ page_start('a social space for everyone', 'landing-page', $user, $head);
       The social space that puts <em>you</em> first.
     </p>
     <p class="hero-sub">
-      Post photos, share moments, and find your people — without the algorithm deciding who sees you.
+      Post text and photos, comment, like and repost. New posts come first, and there are no ads.
     </p>
 
     <div class="hero-actions">
@@ -472,75 +424,40 @@ page_start('a social space for everyone', 'landing-page', $user, $head);
 
 <!-- FEATURES -->
 <section>
-  <p class="section-label">What you get</p>
-  <h2 class="section-title">Everything you love about social media,<br>without the stuff you hate</h2>
-  <p class="section-desc">a-amusement is built around the things that make online communities great — and nothing else.</p>
+  <p class="section-label">What you can do</p>
+  <h2 class="section-title">The features this site has today</h2>
+  <p class="section-desc">No hidden extras. This is the whole list.</p>
 
   <div class="feature-grid">
     <div class="feature-card">
       <div class="feature-icon">📷</div>
-      <h3>Photos &amp; posts</h3>
-      <p>Share images or text, with full commenting, liking, and reposting. Your feed, your way — no opaque ranking system pushing content you didn't ask for.</p>
+      <h3>Text and photo posts</h3>
+      <p>Write up to 2000 characters. Add a JPEG, PNG, GIF or WebP photo up to 5 MB. A photo on its own is fine too.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">💬</div>
+      <h3>Comments</h3>
+      <p>Reply under a post with up to 500 characters. Comments show in the order they were written.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">♥</div>
+      <h3>Likes and reposts</h3>
+      <p>One like and one repost per person per post. Tap again to take it back. Each post shows its counts.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">👤</div>
+      <h3>Your profile</h3>
+      <p>Set a display name, a short bio and an avatar. Your profile page lists your posts.</p>
     </div>
     <div class="feature-card">
       <div class="feature-icon">🌗</div>
-      <h3>Light &amp; dark mode</h3>
-      <p>Toggle between light and dark at any time — on desktop, mobile, and in every third-party client that connects to a-amusement.</p>
-    </div>
-    <div class="feature-card">
-      <div class="feature-icon">🔁</div>
-      <h3>Reposts &amp; reactions</h3>
-      <p>Amplify the posts that matter to you and react with more than just a thumbs-up. Community interaction is at the core of what a-amusement does.</p>
+      <h3>Light and dark</h3>
+      <p>Pick light, dark or your system setting. The site keeps your choice on your account.</p>
     </div>
     <div class="feature-card">
       <div class="feature-icon">🛡️</div>
-      <h3>Safety-first design</h3>
-      <p>Moderation tools built in from day one — not bolted on after the fact. Report, block, and curate your space without jumping through hoops.</p>
-    </div>
-    <div class="feature-card">
-      <div class="feature-icon">🔓</div>
-      <h3>Open ecosystem</h3>
-      <p>Post and browse from fanmade clients, browser extensions, and third-party apps. a-amusement doesn't try to trap you in one interface.</p>
-    </div>
-    <div class="feature-card">
-      <div class="feature-icon">🎮</div>
-      <h3>ReChat support</h3>
-      <p>Part of the Lerainzer ReChat community (Rec Room Revival Project)? a-amusement connects seamlessly — bringing your virtual world social life to the web.</p>
-    </div>
-  </div>
-</section>
-
-<!-- INTEGRATIONS -->
-<section class="integrations-section">
-  <p class="section-label">Works with</p>
-  <h2 class="section-title">Post from anywhere</h2>
-  <p class="section-desc">a-amusement connects to the tools and communities you already use, with more on the way.</p>
-
-  <div class="integrations-row">
-    <div class="integration-pill">
-      <span class="integration-dot dot-live"></span>
-      Nerimity
-      <span class="integration-status status-live">Live</span>
-    </div>
-    <div class="integration-pill">
-      <span class="integration-dot dot-live"></span>
-      Discord
-      <span class="integration-status status-live">Live</span>
-    </div>
-    <div class="integration-pill">
-      <span class="integration-dot dot-live"></span>
-      ReChat (Lerainzer)
-      <span class="integration-status status-live">Live</span>
-    </div>
-    <div class="integration-pill">
-      <span class="integration-dot dot-soon"></span>
-      Fanmade clients
-      <span class="integration-status status-soon">Coming soon</span>
-    </div>
-    <div class="integration-pill">
-      <span class="integration-dot dot-soon"></span>
-      More platforms
-      <span class="integration-status status-soon">Coming soon</span>
+      <h3>Moderators</h3>
+      <p>Admins and moderators can delete a post. The feed shows new posts first, with no ranking.</p>
     </div>
   </div>
 </section>
@@ -549,7 +466,7 @@ page_start('a social space for everyone', 'landing-page', $user, $head);
 <section>
   <div class="cta-section">
     <h2>Ready to find your people?</h2>
-    <p>Join a-amusement — it's free, open, and built for communities that care.</p>
+    <p>Create an account and post something. It is free.</p>
     <div class="cta-actions">
       <?php if ($user): ?>
       <a href="/home" class="btn btn-primary">Go to your feed</a>

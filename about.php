@@ -55,7 +55,7 @@ ob_start();
     font-family: var(--font-head);
     font-weight: 700;
     font-size: 1rem;
-    color: #fff;
+    color: var(--text);
     text-decoration: none;
     letter-spacing: -.01em;
     display: flex;
@@ -175,7 +175,7 @@ ob_start();
     font-family: var(--font-head);
     font-size: clamp(2rem, 5vw, 3.2rem);
     font-weight: 700;
-    color: #fff;
+    color: var(--text);
     letter-spacing: -.03em;
     line-height: 1.1;
     margin-bottom: 1.25rem;
@@ -223,7 +223,7 @@ ob_start();
     font-family: var(--font-head);
     font-size: clamp(1.5rem, 3vw, 2rem);
     font-weight: 700;
-    color: #fff;
+    color: var(--text);
     letter-spacing: -.02em;
     margin-bottom: 1rem;
     line-height: 1.2;
@@ -279,7 +279,7 @@ ob_start();
     font-family: var(--font-head);
     font-size: .95rem;
     font-weight: 600;
-    color: #fff;
+    color: var(--text);
     margin-bottom: .2rem;
   }
 
@@ -361,7 +361,7 @@ ob_start();
     font-family: var(--font-head);
     font-size: 1.15rem;
     font-weight: 700;
-    color: #fff;
+    color: var(--text);
     margin-bottom: .5rem;
     letter-spacing: -.01em;
   }
@@ -420,7 +420,7 @@ ob_start();
     font-family: var(--font-head);
     font-size: clamp(1.4rem, 2.8vw, 1.9rem);
     font-weight: 700;
-    color: #fff;
+    color: var(--text);
     letter-spacing: -.02em;
     margin-bottom: .85rem;
     line-height: 1.2;
@@ -476,7 +476,7 @@ ob_start();
     font-family: var(--font-head);
     font-size: clamp(1.4rem, 3vw, 1.9rem);
     font-weight: 700;
-    color: #fff;
+    color: var(--text);
     margin-bottom: .7rem;
     position: relative;
   }
@@ -519,6 +519,7 @@ ob_start();
   html[data-scheme="light"] .topnav { background: rgba(245,245,250,.9); }
   html[data-scheme="light"] .assoc-monogram { color: var(--violet); }
   html[data-scheme="light"] .page-hero::before { opacity: .6; }
+  html[data-scheme="light"] .page-hero h1 em { color: var(--mint-dk); }
 
   @media (prefers-reduced-motion: reduce) {
     .page-hero::before { animation: none; }
@@ -583,7 +584,7 @@ page_start('About', 'about-page', $user, $head);
         a-amusement is a photo and text social platform designed around what people actually want from social media: real connections, genuine discovery, and the freedom to post without worrying about hidden algorithms or hostile monetisation schemes.
       </p>
       <p class="section-body">
-        You can post, comment, like, and repost across web, mobile, and through third-party clients — including Nerimity, Discord, ReChat (part of the Lerainzer Rec Room Revival Project), and more on the way. Light mode or dark mode, always your choice.
+        You can post text and photos, comment, like and repost. The site works in a browser on a desktop or a phone. Pick light, dark or your system theme, and the site keeps your choice on your account.
       </p>
       <p class="section-body">
         We think the internet is better when communities set the rules, not advertisers. That's why a-amusement has no ads, no data selling, and no engagement traps.
@@ -593,8 +594,8 @@ page_start('About', 'about-page', $user, $head);
       <div class="value-row">
         <div class="value-icon">🌐</div>
         <div class="value-text">
-          <h4>Open by design</h4>
-          <p>Fanmade clients and third-party integrations are a feature, not a threat. We build with interoperability in mind.</p>
+          <h4>Open to read</h4>
+          <p>The source code is public on GitHub, so anyone can read how the site works, run it, or copy it for their own community.</p>
         </div>
       </div>
       <div class="value-row">
@@ -608,14 +609,14 @@ page_start('About', 'about-page', $user, $head);
         <div class="value-icon">⚖️</div>
         <div class="value-text">
           <h4>Safe for everyone</h4>
-          <p>Built-in moderation tools and thoughtful defaults — especially important as the UK's under-16 social media ban comes into effect.</p>
+          <p>Admins and moderators can remove any post. Posts and comments have length limits, and there is no ranking system deciding who sees you.</p>
         </div>
       </div>
       <div class="value-row">
         <div class="value-icon">🎮</div>
         <div class="value-text">
-          <h4>Community-rooted</h4>
-          <p>From ReChat to Discord, a-amusement is part of the communities that use it — not above them.</p>
+          <h4>Free to join</h4>
+          <p>All you need is a username, an email address and a password. No phone number and no invite code.</p>
         </div>
       </div>
     </div>
@@ -651,7 +652,7 @@ page_start('About', 'about-page', $user, $head);
       <div class="org-card-meta">
         <p class="org-card-label">Social platform</p>
         <h3>a-amusement</h3>
-        <p>A photo and text social space built for real communities. Post, comment, repost, and connect — with open integrations, no ads, and a strong focus on safety and accessibility.</p>
+        <p>A photo and text social space built for real communities. Post, comment, like and repost — with no ads and no ranking.</p>
       </div>
       <span class="org-card-tag">You're here</span>
     </div>
@@ -687,7 +688,7 @@ page_start('About', 'about-page', $user, $head);
 <div class="container">
   <div class="cta-section">
     <h2>Come be part of it</h2>
-    <p>a-amusement is free, open, and backed by people who believe in a better internet.</p>
+    <p>a-amusement is free. Create an account and post something.</p>
     <div class="cta-actions">
       <?php if ($user): ?>
       <a href="/home" class="btn btn-primary">Back to your feed</a>
