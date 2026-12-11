@@ -85,116 +85,133 @@
       });
     }
 
-    document.querySelectorAll('.like-btn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        if (btn.disabled) return;
-        const postId = btn.dataset.postId;
-        try {
-          const data = await api('/api/like.php', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ post_id: Number(postId) }),
-          });
-          btn.classList.toggle('active', data.liked);
-          updateCount(btn, data.likes);
-        } catch (err) {
-          alert(err.message);
-        }
-      });
-    });
-
-    document.querySelectorAll('.repost-btn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        if (btn.disabled) return;
-        const postId = btn.dataset.postId;
-        try {
-          const data = await api('/api/repost.php', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ post_id: Number(postId) }),
-          });
-          btn.classList.toggle('active', data.reposted);
-          updateCount(btn, data.reposts);
-        } catch (err) {
-          alert(err.message);
-        }
-      });
-    });
-
-    document.querySelectorAll('.comment-toggle').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const postId = btn.dataset.postId;
-        const panel = document.querySelector(`.comments-panel[data-post-id="${postId}"]`);
-        if (!panel) return;
-        const opening = panel.classList.contains('hidden');
-        panel.classList.toggle('hidden');
-        if (opening) {
-          const list = panel.querySelector('.comments-list');
-          list.innerHTML = '<p class="muted">Loading...</p>';
+    // Bound again for cards added later by "Load older posts".
+    function bindPostActions(root) {
+      document.querySelectorAll('.like-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          if (btn.disabled) return;
+          const postId = btn.dataset.postId;
           try {
-            const data = await api(`/api/comments.php?post_id=${postId}`);
-            list.innerHTML = '';
-            if (!data.comments.length) {
-              list.innerHTML = '<p class="muted">No comments yet.</p>';
-            } else {
-              data.comments.forEach((comment) => list.appendChild(renderComment(comment)));
+            const data = await api('/api/like.php', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ post_id: Number(postId) }),
+            });
+            btn.classList.toggle('active', data.liked);
+            updateCount(btn, data.likes);
+          } catch (err) {
+            alert(err.message);
+          }
+        });
+      });
+
+      document.querySelectorAll('.comment-toggle').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const postId = btn.dataset.postId;
+          const panel = document.querySelector(`.comments-panel[data-post-id="${postId}"]`);
+          if (!panel) return;
+          const opening = panel.classList.contains('hidden');
+          panel.classList.toggle('hidden');
+          if (opening) {
+            const list = panel.querySelector('.comments-list');
+            list.innerHTML = '<p class="muted">Loading...</p>';
+            try {
+              const data = await api(`/api/comments.php?post_id=${postId}`);
+              list.innerHTML = '';
+              if (!data.comments.length) {
+                list.innerHTML = '<p class="muted">No comments yet.</p>';
+              } else {
+                data.comments.forEach((comment) => list.appendChild(renderComment(comment)));
+              }
+            } catch (err) {
+              list.innerHTML = `<p class="muted">${escapeHtml(err.message)}</p>`;
+            }
+          }
+        });
+      });
+
+      document.querySelectorAll('.comment-form').forEach((form) => {
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const postId = form.dataset.postId;
+          const textarea = form.querySelector('textarea');
+          const content = textarea.value.trim();
+          if (!content) return;
+          const submitBtn = form.querySelector('button[type="submit"]');
+          submitBtn.disabled = true;
+          try {
+            const data = await api('/api/comments.php', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ post_id: Number(postId), content }),
+            });
+            textarea.value = '';
+            const panel = form.closest('.comments-panel');
+            const list = panel.querySelector('.comments-list');
+            if (list.querySelector('.muted')) {
+              list.innerHTML = '';
+            }
+            list.appendChild(renderComment(data.comment));
+            const toggle = document.querySelector(`.comment-toggle[data-post-id="${postId}"] .count`);
+            if (toggle) {
+              toggle.textContent = String(data.comments);
             }
           } catch (err) {
-            list.innerHTML = `<p class="muted">${escapeHtml(err.message)}</p>`;
+            alert(err.message);
+          } finally {
+            submitBtn.disabled = false;
           }
-        }
+        });
       });
-    });
 
-    document.querySelectorAll('.comment-form').forEach((form) => {
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const postId = form.dataset.postId;
-        const textarea = form.querySelector('textarea');
-        const content = textarea.value.trim();
-        if (!content) return;
-        const submitBtn = form.querySelector('button[type="submit"]');
-        submitBtn.disabled = true;
-        try {
-          const data = await api('/api/comments.php', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ post_id: Number(postId), content }),
-          });
-          textarea.value = '';
-          const panel = form.closest('.comments-panel');
-          const list = panel.querySelector('.comments-list');
-          if (list.querySelector('.muted')) {
-            list.innerHTML = '';
+      document.querySelectorAll('.delete-post').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          if (!confirm('Delete this post?')) return;
+          const postId = btn.dataset.postId;
+          try {
+            await api('/api/delete-post.php', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ post_id: Number(postId) }),
+            });
+            btn.closest('.post-card')?.remove();
+          } catch (err) {
+            alert(err.message);
           }
-          list.appendChild(renderComment(data.comment));
-          const toggle = document.querySelector(`.comment-toggle[data-post-id="${postId}"] .count`);
-          if (toggle) {
-            toggle.textContent = String(data.comments);
+        });
+      });
+    }
+
+    bindPostActions(document);
+
+    const loadMore = document.getElementById('load-more');
+    if (loadMore) {
+      loadMore.addEventListener('click', async () => {
+        const cursor = loadMore.dataset.cursor || '';
+        const user = loadMore.dataset.user || '';
+        const wrap = loadMore.closest('.load-more-wrap');
+        loadMore.disabled = true;
+        try {
+          const url = `/api/feed.php?before=${encodeURIComponent(cursor)}` + (user ? `&user=${encodeURIComponent(user)}` : '');
+          const data = await api(url);
+          const holder = document.createElement('div');
+          holder.innerHTML = data.html;
+          [...holder.children].forEach((card) => {
+            wrap.parentNode.insertBefore(card, wrap);
+            bindPostActions(card);
+          });
+          // Stop when the server says there is no more, or when the cursor did not move.
+          if (data.has_more && data.next_cursor && data.next_cursor !== cursor) {
+            loadMore.dataset.cursor = data.next_cursor;
+            loadMore.disabled = false;
+          } else {
+            wrap.remove();
           }
         } catch (err) {
           alert(err.message);
-        } finally {
-          submitBtn.disabled = false;
+          loadMore.disabled = false;
         }
       });
-    });
-
-    document.querySelectorAll('.admin-delete-post').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        if (!confirm('Delete this post?')) return;
-        const postId = btn.dataset.postId;
-        try {
-          await api('/api/admin/delete-post.php', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ post_id: Number(postId) }),
-          });
-          btn.closest('.post-card')?.remove();
-        } catch (err) {
-          alert(err.message);
-        }
-      });
-    });
+    }
   });
 })();

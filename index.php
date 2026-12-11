@@ -394,7 +394,7 @@ page_start('a social space for everyone', 'landing-page', $user, $head);
       The social space that puts <em>you</em> first.
     </p>
     <p class="hero-sub">
-      Post text and photos, comment, like and repost. New posts come first, and there are no ads.
+      Post text and photos, comment and like. New posts come first, and there are no ads.
     </p>
 
     <div class="hero-actions">
@@ -441,8 +441,8 @@ page_start('a social space for everyone', 'landing-page', $user, $head);
     </div>
     <div class="feature-card">
       <div class="feature-icon">♥</div>
-      <h3>Likes and reposts</h3>
-      <p>One like and one repost per person per post. Tap again to take it back. Each post shows its counts.</p>
+      <h3>Likes</h3>
+      <p>One like per person per post. Tap again to take it back. Each post shows its like count.</p>
     </div>
     <div class="feature-card">
       <div class="feature-icon">👤</div>

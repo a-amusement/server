@@ -157,6 +157,11 @@ button.btn {
   border: 1px solid var(--border);
 }
 
+/* button.btn sets border: none and wins on specificity, so ghost buttons lost their border. */
+button.btn-ghost {
+  border: 1px solid var(--border);
+}
+
 .btn-sm {
   padding: 0.45rem 0.85rem;
   font-size: 0.9rem;
@@ -183,6 +188,12 @@ html[data-scheme="dark"] .theme-icon-light {
 
 html[data-scheme="dark"] .theme-icon-dark {
   display: inline;
+}
+
+.load-more-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 1rem 0 2rem;
 }
 
 .landing {

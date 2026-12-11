@@ -81,8 +81,8 @@ function render_post_card(array $post, ?array $viewer): void
             </span>
         </a>
         <time datetime="<?= e($post['created_at']) ?>"><?= e(time_ago($post['created_at'])) ?></time>
-        <?php if ($viewer && is_moderator($viewer)): ?>
-        <button type="button" class="btn btn-ghost btn-sm admin-delete-post" data-post-id="<?= (int) $post['id'] ?>" title="Delete post">Delete</button>
+        <?php if ($viewer && ((int) $viewer['id'] === (int) $post['user_id'] || is_moderator($viewer))): ?>
+        <button type="button" class="btn btn-ghost btn-sm delete-post" data-post-id="<?= (int) $post['id'] ?>" title="Delete post">Delete</button>
         <?php endif; ?>
     </header>
     <?php if (!empty($post['content'])): ?>
@@ -97,10 +97,6 @@ function render_post_card(array $post, ?array $viewer): void
         <button type="button" class="action-btn comment-toggle" data-post-id="<?= (int) $post['id'] ?>">
             <span aria-hidden="true">💬</span>
             <span class="count"><?= (int) ($post['comments'] ?? 0) ?></span>
-        </button>
-        <button type="button" class="action-btn repost-btn<?= !empty($post['reposted']) ? ' active' : '' ?>" data-post-id="<?= (int) $post['id'] ?>" <?= !$viewer ? 'disabled title="Log in to repost"' : '' ?>>
-            <span aria-hidden="true">↻</span>
-            <span class="count"><?= (int) ($post['reposts'] ?? 0) ?></span>
         </button>
         <button type="button" class="action-btn like-btn<?= !empty($post['liked']) ? ' active' : '' ?>" data-post-id="<?= (int) $post['id'] ?>" <?= !$viewer ? 'disabled title="Log in to like"' : '' ?>>
             <span aria-hidden="true">♥</span>

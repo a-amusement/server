@@ -584,7 +584,7 @@ page_start('About', 'about-page', $user, $head);
         a-amusement is a photo and text social platform designed around what people actually want from social media: real connections, genuine discovery, and the freedom to post without worrying about hidden algorithms or hostile monetisation schemes.
       </p>
       <p class="section-body">
-        You can post text and photos, comment, like and repost. The site works in a browser on a desktop or a phone. Pick light, dark or your system theme, and the site keeps your choice on your account.
+        You can post text and photos, comment and like. The site works in a browser on a desktop or a phone. Pick light, dark or your system theme, and the site keeps your choice on your account.
       </p>
       <p class="section-body">
         We think the internet is better when communities set the rules, not advertisers. That's why a-amusement has no ads, no data selling, and no engagement traps.
@@ -652,7 +652,7 @@ page_start('About', 'about-page', $user, $head);
       <div class="org-card-meta">
         <p class="org-card-label">Social platform</p>
         <h3>a-amusement</h3>
-        <p>A photo and text social space built for real communities. Post, comment, like and repost — with no ads and no ranking.</p>
+        <p>A photo and text social space built for real communities. Post, comment and like — with no ads and no ranking.</p>
       </div>
       <span class="org-card-tag">You're here</span>
     </div>

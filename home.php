@@ -6,11 +6,13 @@ require_once __DIR__ . '/includes/layout.php';
 $user = require_login();
 
 try {
-    $posts = fetch_posts(30, 0, null, (int) $user['id']);
+    $page = fetch_post_page(null, null, null, (int) $user['id']);
 } catch (Throwable $e) {
-    $posts = [];
+    $page = ['posts' => [], 'has_more' => false, 'cursor' => ''];
     $feedError = 'Could not load the feed. Please try again shortly.';
 }
+$posts = $page['posts'];
+$hasMore = $page['has_more'];
 
 page_start('Home', 'app', $user);
 app_header($user);
@@ -51,6 +53,12 @@ app_header($user);
         <?php foreach ($posts as $post): ?>
             <?php render_post_card($post, $user); ?>
         <?php endforeach; ?>
+
+        <?php if ($hasMore): ?>
+        <div class="load-more-wrap">
+            <button type="button" class="btn btn-ghost" id="load-more" data-cursor="<?= e($page['cursor']) ?>">Load older posts</button>
+        </div>
+        <?php endif; ?>
     </section>
 
     <aside class="sidebar sidebar-right">

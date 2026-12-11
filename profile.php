@@ -22,7 +22,9 @@ if (!$profile) {
     exit;
 }
 
-$posts = fetch_posts(30, 0, (int) $profile['id'], $viewer ? (int) $viewer['id'] : null);
+$page = fetch_post_page(null, null, (int) $profile['id'], $viewer ? (int) $viewer['id'] : null);
+$posts = $page['posts'];
+$hasMore = $page['has_more'];
 $isOwn = $viewer && (int) $viewer['id'] === (int) $profile['id'];
 
 page_start($profile['display_name'] ?: $profile['username'], 'app', $viewer);
@@ -57,6 +59,12 @@ app_header($viewer);
         <?php foreach ($posts as $post): ?>
             <?php render_post_card($post, $viewer); ?>
         <?php endforeach; ?>
+
+        <?php if ($hasMore): ?>
+        <div class="load-more-wrap">
+            <button type="button" class="btn btn-ghost" id="load-more" data-cursor="<?= e($page['cursor']) ?>" data-user="<?= e($profile['username']) ?>">Load older posts</button>
+        </div>
+        <?php endif; ?>
     </section>
     <aside class="sidebar sidebar-right"></aside>
 </main>

@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+const FEED_PAGE_SIZE = 30;
+
 function app_config(): array
 {
     static $config = null;
@@ -298,57 +300,82 @@ function post_stats(int $postId, ?int $viewerId = null): array
     $pdo = db();
     $likes = (int) $pdo->query("SELECT COUNT(*) FROM likes WHERE post_id = {$postId}")->fetchColumn();
     $comments = (int) $pdo->query("SELECT COUNT(*) FROM comments WHERE post_id = {$postId}")->fetchColumn();
-    $reposts = (int) $pdo->query("SELECT COUNT(*) FROM reposts WHERE post_id = {$postId}")->fetchColumn();
 
     $liked = false;
-    $reposted = false;
     if ($viewerId) {
         $stmt = $pdo->prepare('SELECT 1 FROM likes WHERE post_id = :post_id AND user_id = :user_id');
         $stmt->execute(['post_id' => $postId, 'user_id' => $viewerId]);
         $liked = (bool) $stmt->fetchColumn();
-
-        $stmt = $pdo->prepare('SELECT 1 FROM reposts WHERE post_id = :post_id AND user_id = :user_id');
-        $stmt->execute(['post_id' => $postId, 'user_id' => $viewerId]);
-        $reposted = (bool) $stmt->fetchColumn();
     }
 
-    return compact('likes', 'comments', 'reposts', 'liked', 'reposted');
+    return compact('likes', 'comments', 'liked');
 }
 
-function fetch_posts(int $limit = 30, int $offset = 0, ?int $userId = null, ?int $viewerId = null): array
+/** One page of the feed, newest first, plus whether older posts exist and the cursor for the next page. */
+function fetch_post_page(?string $beforeCreatedAt = null, ?int $beforeId = null, ?int $userId = null, ?int $viewerId = null): array
+{
+    // One extra row tells us whether another page exists.
+    $posts = fetch_posts(FEED_PAGE_SIZE + 1, $beforeCreatedAt, $beforeId, $userId, $viewerId);
+    $hasMore = count($posts) > FEED_PAGE_SIZE;
+    if ($hasMore) {
+        array_pop($posts);
+    }
+    $last = $posts ? $posts[count($posts) - 1] : null;
+    return [
+        'posts' => $posts,
+        'has_more' => $hasMore,
+        'cursor' => $last ? post_cursor($last) : '',
+    ];
+}
+
+/** Cursor for the last post on a page: its time and its id, so the next page starts after it. */
+function post_cursor(array $post): string
+{
+    return $post['created_at'] . '|' . (int) $post['id'];
+}
+
+function fetch_posts(int $limit = FEED_PAGE_SIZE, ?string $beforeCreatedAt = null, ?int $beforeId = null, ?int $userId = null, ?int $viewerId = null): array
 {
     $limit = max(1, min(100, $limit));
-    $offset = max(0, $offset);
     $params = [];
 
-    $viewerColumns = ', 0 AS liked, 0 AS reposted';
+    $viewerColumns = ', 0 AS liked';
     if ($viewerId) {
         $viewerColumns = ',
-               (SELECT COUNT(*) FROM likes lv WHERE lv.post_id = p.id AND lv.user_id = :viewer_like) AS liked,
-               (SELECT COUNT(*) FROM reposts rv WHERE rv.post_id = p.id AND rv.user_id = :viewer_repost) AS reposted';
+               (SELECT COUNT(*) FROM likes lv WHERE lv.post_id = p.id AND lv.user_id = :viewer_like) AS liked';
         $params['viewer_like'] = $viewerId;
-        $params['viewer_repost'] = $viewerId;
     }
 
     $sql = '
         SELECT p.id, p.user_id, p.content, p.image_path, p.created_at, p.updated_at,
                u.username, u.display_name, u.avatar_path, u.role,
                (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes,
-               (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments,
-               (SELECT COUNT(*) FROM reposts r WHERE r.post_id = p.id) AS reposts'
+               (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments'
         . $viewerColumns . '
         FROM posts p
         JOIN users u ON u.id = p.user_id
     ';
+    $where = [];
     if ($userId) {
-        $sql .= ' WHERE p.user_id = :user_id';
+        $where[] = 'p.user_id = :user_id';
         $params['user_id'] = $userId;
     }
-    $sql .= ' ORDER BY p.created_at DESC LIMIT ' . $limit . ' OFFSET ' . $offset;
+    // Older posts than the last one on the page. The cursor holds that post's time and id,
+    // so pages stay stable when posts are added or deleted, and when ids do not follow time.
+    if ($beforeCreatedAt !== null && $beforeId !== null) {
+        $where[] = '(p.created_at, p.id) < (CAST(:before_created_at AS timestamptz), :before_id)';
+        $params['before_created_at'] = $beforeCreatedAt;
+        $params['before_id'] = $beforeId;
+    }
+    if ($where) {
+        $sql .= ' WHERE ' . implode(' AND ', $where);
+    }
+    // The id breaks ties, so posts with the same timestamp keep one order.
+    $sql .= ' ORDER BY p.created_at DESC, p.id DESC LIMIT ' . $limit;
 
     $stmt = db()->prepare($sql);
     foreach ($params as $key => $value) {
-        $stmt->bindValue(':' . $key, $value, PDO::PARAM_INT);
+        $stmt->bindValue(':' . $key, $value, is_int($value) ? PDO::PARAM_INT : PDO::PARAM_STR);
     }
     $stmt->execute();
     $posts = $stmt->fetchAll();
@@ -356,9 +383,7 @@ function fetch_posts(int $limit = 30, int $offset = 0, ?int $userId = null, ?int
     foreach ($posts as &$post) {
         $post['likes'] = (int) $post['likes'];
         $post['comments'] = (int) $post['comments'];
-        $post['reposts'] = (int) $post['reposts'];
         $post['liked'] = (bool) (int) $post['liked'];
-        $post['reposted'] = (bool) (int) $post['reposted'];
     }
     unset($post);
 
