@@ -8,6 +8,17 @@ The PHP + PostgreSQL server for a-amusement.
 * PostgreSQL 13 or newer
 * A web server that runs PHP (Apache, nginx + php-fpm, or the PHP built-in server)
 
+Uploads are limited twice: by the app (`app.upload_max_bytes`, 5 MB by default) and by PHP.
+Set the PHP limits above the app limit, for example in `php.ini`:
+
+    upload_max_filesize = 6M
+    post_max_size = 12M
+
+When a file is too large, the app shows the smaller of the two limits.
+
+Also set `display_errors = Off` (and `log_errors = On`). PHP prints a warning when a request body
+is over `post_max_size`, and that warning would land in the page or in the JSON reply.
+
 ## 1. Get the files
 
 Put the project files on the server, for example in `/var/www/a-amusement`, and point the web

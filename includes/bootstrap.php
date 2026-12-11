@@ -231,13 +231,42 @@ function post_image_url(?string $path): ?string
     return '/' . ltrim($path, '/');
 }
 
+function ini_bytes(string $value): int
+{
+    $value = trim($value);
+    if ($value === '') {
+        return 0;
+    }
+    $unit = strtolower(substr($value, -1));
+    $number = (int) $value;
+    return match ($unit) {
+        'g' => $number * 1073741824,
+        'm' => $number * 1048576,
+        'k' => $number * 1024,
+        default => $number,
+    };
+}
+
+/** The largest file the app accepts: its own limit, or the PHP limit, whichever is smaller. */
+function upload_limit_bytes(): int
+{
+    $appLimit = (int) app_config()['app']['upload_max_bytes'];
+    $phpLimit = ini_bytes((string) ini_get('upload_max_filesize'));
+    return $phpLimit > 0 ? min($appLimit, $phpLimit) : $appLimit;
+}
+
 function save_upload(array $file, string $subdir, array $allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']): string
 {
-    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-        throw new InvalidArgumentException('Upload failed.');
+    $error = $file['error'] ?? UPLOAD_ERR_NO_FILE;
+    $limit = upload_limit_bytes();
+    $maxMb = max(1, (int) round($limit / 1048576));
+    if ($error === UPLOAD_ERR_INI_SIZE || $error === UPLOAD_ERR_FORM_SIZE) {
+        throw new InvalidArgumentException('File is too large (max ' . $maxMb . ' MB).');
     }
-    if (($file['size'] ?? 0) > app_config()['app']['upload_max_bytes']) {
-        $maxMb = max(1, (int) round(app_config()['app']['upload_max_bytes'] / 1048576));
+    if ($error !== UPLOAD_ERR_OK) {
+        throw new InvalidArgumentException('Upload failed. Please try again.');
+    }
+    if (($file['size'] ?? 0) > $limit) {
         throw new InvalidArgumentException('File is too large (max ' . $maxMb . ' MB).');
     }
     $finfo = new finfo(FILEINFO_MIME_TYPE);

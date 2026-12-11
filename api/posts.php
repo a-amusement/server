@@ -14,6 +14,12 @@ require_csrf();
 $content = trim($_POST['content'] ?? '');
 $hasImage = !empty($_FILES['image']['name']);
 
+// PHP drops the whole request when the body is over post_max_size, so $_POST and $_FILES are empty.
+$postMax = ini_bytes((string) ini_get('post_max_size'));
+if ($content === '' && !$hasImage && $postMax > 0 && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > $postMax) {
+    json_error('Upload failed. The file is larger than the server accepts.');
+}
+
 if ($content === '' && !$hasImage) {
     json_error('Add text or a photo.');
 }
