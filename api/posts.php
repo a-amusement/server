@@ -9,11 +9,16 @@ if (!is_post()) {
     json_error('Method not allowed', 405);
 }
 
+require_csrf();
+
 $content = trim($_POST['content'] ?? '');
 $hasImage = !empty($_FILES['image']['name']);
 
 if ($content === '' && !$hasImage) {
     json_error('Add text or a photo.');
+}
+if (mb_strlen($content) > 2000) {
+    json_error('Post is too long (max 2000 characters).');
 }
 
 $imagePath = '';

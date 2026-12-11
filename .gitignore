@@ -1,0 +1,11 @@
+# Local configuration holds the database password. Use config.example.php as the template.
+config.php
+
+# User uploaded images.
+uploads/*
+!uploads/.htaccess
+!uploads/.gitignore
+
+# Editor and OS noise
+.DS_Store
+*.swp

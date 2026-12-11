@@ -8,6 +8,7 @@ $message = '';
 $error = '';
 
 if (is_post()) {
+    require_csrf();
     $displayName = trim($_POST['display_name'] ?? '');
     $bio = trim($_POST['bio'] ?? '');
     $theme = $_POST['theme'] ?? 'system';
@@ -41,6 +42,7 @@ if (is_post()) {
             'theme' => $theme,
             'id' => $user['id'],
         ]);
+        refresh_current_user();
         $user = current_user();
         $message = 'Profile updated.';
     }
@@ -61,6 +63,7 @@ app_header($user);
             <div class="alert alert-error"><?= e($error) ?></div>
             <?php endif; ?>
             <form method="post" enctype="multipart/form-data" class="form-grid">
+                <?= csrf_field() ?>
                 <label>
                     Display name
                     <input type="text" name="display_name" maxlength="64" value="<?= e($user['display_name']) ?>">

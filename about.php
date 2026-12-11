@@ -4,14 +4,9 @@ declare(strict_types=1);
 require_once __DIR__ . '/includes/layout.php';
 
 $user = current_user();
-page_start('About — a-amusement', 'about', $user);
+
+ob_start();
 ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>About — a-amusement & The OneLyte Association</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
@@ -513,20 +508,17 @@ page_start('About — a-amusement', 'about', $user);
   footer a:hover { color: var(--text); }
 
   /* ── THEME ── */
-  .theme-icon { display: none; }
-  body:not(.light) .theme-icon-dark  { display: inline; }
-  body.light      .theme-icon-light  { display: inline; }
 
-  body.light {
+  html[data-scheme="light"] {
     --bg:      #F5F5FA;
     --surface: #FFFFFF;
     --border:  #D8D8EE;
     --text:    #1A1B2E;
     --muted:   #5C5F7A;
   }
-  body.light .topnav { background: rgba(245,245,250,.9); }
-  body.light .assoc-monogram { color: var(--violet); }
-  body.light .page-hero::before { opacity: .6; }
+  html[data-scheme="light"] .topnav { background: rgba(245,245,250,.9); }
+  html[data-scheme="light"] .assoc-monogram { color: var(--violet); }
+  html[data-scheme="light"] .page-hero::before { opacity: .6; }
 
   @media (prefers-reduced-motion: reduce) {
     .page-hero::before { animation: none; }
@@ -546,8 +538,10 @@ page_start('About — a-amusement', 'about', $user);
     .page-hero  { padding: 5rem 1rem 3.5rem; }
   }
 </style>
-</head>
-<body>
+<?php
+$head = ob_get_clean();
+page_start('About', 'about-page', $user, $head);
+?>
 
 <!-- NAV -->
 <nav class="topnav" aria-label="Site navigation">
@@ -706,21 +700,7 @@ page_start('About — a-amusement', 'about', $user);
 </div>
 
 <footer>
-  <p>© <?= date('Y') ?> a-amusement &nbsp;·&nbsp; Part of <strong>The OneLyte Association</strong> &nbsp;·&nbsp; <a href="/">Home</a> &nbsp;·&nbsp; <a href="/about">About</a> &nbsp;·&nbsp; <a href="/terms">Terms</a> &nbsp;·&nbsp; <a href="/privacy">Privacy</a></p>
+  <p>© <?= date('Y') ?> a-amusement &nbsp;·&nbsp; Part of <strong>The OneLyte Association</strong> &nbsp;·&nbsp; <a href="/">Home</a> &nbsp;·&nbsp; <a href="/about">About</a></p>
 </footer>
 
-<script>
-(function() {
-  var saved = localStorage.getItem('aa-theme');
-  if (saved === 'light') document.body.classList.add('light');
-
-  document.querySelector('.theme-toggle').addEventListener('click', function() {
-    document.body.classList.toggle('light');
-    localStorage.setItem('aa-theme', document.body.classList.contains('light') ? 'light' : 'dark');
-  });
-})();
-</script>
-
-</body>
-</html>
 <?php page_end(); ?>

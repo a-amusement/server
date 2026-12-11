@@ -13,16 +13,27 @@
   }
 
   function applyTheme(theme) {
+    const resolved = resolvedTheme(theme);
+    // data-theme is the saved preference, data-scheme is what is on screen now.
     document.documentElement.dataset.theme = theme;
-    document.documentElement.style.colorScheme = resolvedTheme(theme);
+    document.documentElement.dataset.scheme = resolved;
+    document.documentElement.style.colorScheme = resolved;
+  }
+
+  function csrfToken() {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute('content') : '';
   }
 
   function getStoredTheme() {
-    const fromHtml = document.documentElement.dataset.theme;
-    if (fromHtml && fromHtml !== '') {
-      return fromHtml;
+    const fromServer = document.documentElement.dataset.theme || '';
+    const stored = localStorage.getItem(storageKey);
+    const loggedIn = document.body && document.body.dataset.loggedIn === '1';
+    // A logged-in account keeps its theme in the database, so that value wins.
+    if (loggedIn && fromServer !== '') {
+      return fromServer;
     }
-    return localStorage.getItem(storageKey) || 'system';
+    return stored || fromServer || 'system';
   }
 
   function setTheme(theme, persist) {
@@ -55,7 +66,7 @@
         if (document.body.dataset.loggedIn === '1') {
           fetch('/api/theme.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken() },
             body: JSON.stringify({ theme: next }),
           }).catch(() => {});
         }

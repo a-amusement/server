@@ -7,6 +7,7 @@ $user = current_user();
 $error = '';
 
 if (is_post()) {
+    require_csrf();
     $username = strtolower(trim($_POST['username'] ?? ''));
     $email = trim($_POST['email'] ?? '');
     $password = $_POST['password'] ?? '';
@@ -20,10 +21,9 @@ if (is_post()) {
         $error = 'Password must be at least 8 characters.';
     } else {
         try {
-            $role = $username === 'admin' ? 'admin' : 'user';
             $stmt = db()->prepare('
-                INSERT INTO users (username, email, password_hash, display_name, role)
-                VALUES (:username, :email, :password_hash, :display_name, :role)
+                INSERT INTO users (username, email, password_hash, display_name)
+                VALUES (:username, :email, :password_hash, :display_name)
                 RETURNING id
             ');
             $stmt->execute([
@@ -31,14 +31,14 @@ if (is_post()) {
                 'email' => $email,
                 'password_hash' => password_hash($password, PASSWORD_DEFAULT),
                 'display_name' => $displayName !== '' ? $displayName : $username,
-                'role' => $role,
             ]);
             start_session();
+            session_regenerate_id(true);
             $_SESSION['user_id'] = (int) $stmt->fetchColumn();
             header('Location: /home');
             exit;
         } catch (PDOException $e) {
-            if (str_contains($e->getMessage(), 'unique')) {
+            if ($e->getCode() === '23505') {
                 $error = 'Username or email is already taken.';
             } else {
                 $error = 'Could not create account. Please try again.';
@@ -60,6 +60,7 @@ app_header($user);
         <div class="alert alert-error"><?= e($error) ?></div>
         <?php endif; ?>
         <form method="post" class="form-grid">
+            <?= csrf_field() ?>
             <label>
                 Username
                 <input type="text" name="username" required pattern="[a-zA-Z0-9_]{3,32}" autocomplete="username" value="<?= e($_POST['username'] ?? '') ?>">

@@ -36,10 +36,15 @@ function db(): PDO
 function start_session(): void
 {
     if (session_status() === PHP_SESSION_NONE) {
-        session_start([
-            'cookie_httponly' => true,
-            'cookie_samesite' => 'Lax',
+        $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+            || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+        session_set_cookie_params([
+            'path' => '/',
+            'httponly' => true,
+            'samesite' => 'Lax',
+            'secure' => $https,
         ]);
+        session_start();
     }
 }
 
@@ -49,20 +54,25 @@ function current_user(): ?array
     if (empty($_SESSION['user_id'])) {
         return null;
     }
-    static $user = null;
-    static $loadedId = null;
     $sessionId = (int) $_SESSION['user_id'];
-    if ($user === null || $loadedId !== $sessionId) {
-        $stmt = db()->prepare('SELECT id, username, email, display_name, bio, avatar_path, role, theme, created_at FROM users WHERE id = :id');
-        $stmt->execute(['id' => $sessionId]);
-        $user = $stmt->fetch() ?: null;
-        $loadedId = $sessionId;
-        if (!$user) {
-            unset($_SESSION['user_id']);
-            $loadedId = null;
-        }
+    $cached = $GLOBALS['aa_current_user'] ?? null;
+    if (is_array($cached) && ($cached['id'] ?? null) === $sessionId) {
+        return $cached['user'];
     }
+    $stmt = db()->prepare('SELECT id, username, email, display_name, bio, avatar_path, role, theme, created_at FROM users WHERE id = :id');
+    $stmt->execute(['id' => $sessionId]);
+    $user = $stmt->fetch() ?: null;
+    if (!$user) {
+        unset($_SESSION['user_id']);
+    }
+    $GLOBALS['aa_current_user'] = ['id' => $sessionId, 'user' => $user];
     return $user;
+}
+
+/** Drop the cached user row so the next current_user() call reads fresh data. */
+function refresh_current_user(): void
+{
+    unset($GLOBALS['aa_current_user']);
 }
 
 function user_has_role(array $user, string ...$roles): bool
@@ -144,6 +154,42 @@ function e(?string $value): string
     return htmlspecialchars($value ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
+function csrf_token(): string
+{
+    start_session();
+    if (empty($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['csrf_token'];
+}
+
+function csrf_field(): string
+{
+    return '<input type="hidden" name="_csrf" value="' . e(csrf_token()) . '">';
+}
+
+function csrf_valid(): bool
+{
+    start_session();
+    $sent = $_POST['_csrf'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
+    $known = $_SESSION['csrf_token'] ?? '';
+    return is_string($sent) && $known !== '' && hash_equals($known, $sent);
+}
+
+function require_csrf(): void
+{
+    if (csrf_valid()) {
+        return;
+    }
+    $isApi = isset($_SERVER['HTTP_X_CSRF_TOKEN'])
+        || str_starts_with($_SERVER['REQUEST_URI'] ?? '', '/api/');
+    if ($isApi) {
+        json_error('Your session expired. Reload the page and try again.', 419);
+    }
+    http_response_code(419);
+    exit('Your session expired or the form token is missing. Go back, reload the page and try again.');
+}
+
 function time_ago(string $datetime): string
 {
     $time = strtotime($datetime);
@@ -191,7 +237,8 @@ function save_upload(array $file, string $subdir, array $allowedTypes = ['image/
         throw new InvalidArgumentException('Upload failed.');
     }
     if (($file['size'] ?? 0) > app_config()['app']['upload_max_bytes']) {
-        throw new InvalidArgumentException('File is too large (max 5 MB).');
+        $maxMb = max(1, (int) round(app_config()['app']['upload_max_bytes'] / 1048576));
+        throw new InvalidArgumentException('File is too large (max ' . $maxMb . ' MB).');
     }
     $finfo = new finfo(FILEINFO_MIME_TYPE);
     $mime = $finfo->file($file['tmp_name']) ?: '';
@@ -241,17 +288,34 @@ function post_stats(int $postId, ?int $viewerId = null): array
 
 function fetch_posts(int $limit = 30, int $offset = 0, ?int $userId = null, ?int $viewerId = null): array
 {
+    $limit = max(1, min(100, $limit));
+    $offset = max(0, $offset);
+    $params = [];
+
+    $viewerColumns = ', 0 AS liked, 0 AS reposted';
+    if ($viewerId) {
+        $viewerColumns = ',
+               (SELECT COUNT(*) FROM likes lv WHERE lv.post_id = p.id AND lv.user_id = :viewer_like) AS liked,
+               (SELECT COUNT(*) FROM reposts rv WHERE rv.post_id = p.id AND rv.user_id = :viewer_repost) AS reposted';
+        $params['viewer_like'] = $viewerId;
+        $params['viewer_repost'] = $viewerId;
+    }
+
     $sql = '
-        SELECT p.*, u.username, u.display_name, u.avatar_path, u.role
+        SELECT p.id, p.user_id, p.content, p.image_path, p.created_at, p.updated_at,
+               u.username, u.display_name, u.avatar_path, u.role,
+               (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes,
+               (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments,
+               (SELECT COUNT(*) FROM reposts r WHERE r.post_id = p.id) AS reposts'
+        . $viewerColumns . '
         FROM posts p
         JOIN users u ON u.id = p.user_id
     ';
-    $params = [];
     if ($userId) {
         $sql .= ' WHERE p.user_id = :user_id';
         $params['user_id'] = $userId;
     }
-    $sql .= ' ORDER BY p.created_at DESC LIMIT ' . (int) $limit . ' OFFSET ' . (int) $offset;
+    $sql .= ' ORDER BY p.created_at DESC LIMIT ' . $limit . ' OFFSET ' . $offset;
 
     $stmt = db()->prepare($sql);
     foreach ($params as $key => $value) {
@@ -261,8 +325,11 @@ function fetch_posts(int $limit = 30, int $offset = 0, ?int $userId = null, ?int
     $posts = $stmt->fetchAll();
 
     foreach ($posts as &$post) {
-        $stats = post_stats((int) $post['id'], $viewerId);
-        $post = array_merge($post, $stats);
+        $post['likes'] = (int) $post['likes'];
+        $post['comments'] = (int) $post['comments'];
+        $post['reposts'] = (int) $post['reposts'];
+        $post['liked'] = (bool) (int) $post['liked'];
+        $post['reposted'] = (bool) (int) $post['reposted'];
     }
     unset($post);
 

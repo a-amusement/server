@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/bootstrap.php';
 
-function page_start(string $title, string $bodyClass = '', ?array $user = null): void
+function page_start(string $title, string $bodyClass = '', ?array $user = null, string $head = ''): void
 {
     $user = $user ?? current_user();
     $theme = $user['theme'] ?? 'system';
@@ -14,12 +14,14 @@ function page_start(string $title, string $bodyClass = '', ?array $user = null):
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
     <title><?= e($title) ?> · <?= e($appName) ?></title>
     <link rel="stylesheet" href="/assets/css/main.css">
     <script src="/assets/js/theme.js" defer></script>
     <?php if ($bodyClass === 'app'): ?>
     <script src="/assets/js/app.js" defer></script>
     <?php endif; ?>
+    <?= $head ?>
 </head>
 <body class="<?= e($bodyClass) ?>" data-logged-in="<?= $user ? '1' : '0' ?>">
 <?php

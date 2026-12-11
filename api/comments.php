@@ -3,16 +3,12 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/includes/bootstrap.php';
 
-$postId = (int) ($_GET['post_id'] ?? 0);
-if ($postId <= 0) {
-    json_error('Invalid post.');
-}
-
 if (is_post()) {
     $user = require_login_api();
+    require_csrf();
     $input = json_decode(file_get_contents('php://input') ?: '{}', true) ?: [];
     $content = trim((string) ($input['content'] ?? ''));
-    $postId = (int) ($input['post_id'] ?? $postId);
+    $postId = (int) ($input['post_id'] ?? ($_GET['post_id'] ?? 0));
 
     if ($postId <= 0) {
         json_error('Invalid post.');
@@ -20,7 +16,7 @@ if (is_post()) {
     if ($content === '') {
         json_error('Comment cannot be empty.');
     }
-    if (strlen($content) > 500) {
+    if (mb_strlen($content) > 500) {
         json_error('Comment is too long.');
     }
 
@@ -51,6 +47,11 @@ if (is_post()) {
             'time_ago' => time_ago($row['created_at']),
         ],
     ]);
+}
+
+$postId = (int) ($_GET['post_id'] ?? 0);
+if ($postId <= 0) {
+    json_error('Invalid post.');
 }
 
 $stmt = db()->prepare('

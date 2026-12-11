@@ -4,14 +4,9 @@ declare(strict_types=1);
 require_once __DIR__ . '/includes/layout.php';
 
 $user = current_user();
-page_start('a-amusement — a social space for everyone', 'landing', $user);
+
+ob_start();
 ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>a-amusement — a social space for everyone</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
@@ -398,11 +393,8 @@ page_start('a-amusement — a social space for everyone', 'landing', $user);
   footer a:hover { color: var(--text); }
 
   /* ── DARK/LIGHT THEME ── */
-  .theme-icon { display: none; }
-  body:not(.light) .theme-icon-dark { display: inline; }
-  body.light .theme-icon-light { display: inline; }
 
-  body.light {
+  html[data-scheme="light"] {
     --bg:      #F5F5FA;
     --surface: #FFFFFF;
     --border:  #D8D8EE;
@@ -411,15 +403,15 @@ page_start('a-amusement — a social space for everyone', 'landing', $user);
     background: var(--bg);
     color: var(--text);
   }
-  body.light .hero::before {
+  html[data-scheme="light"] .hero::before {
     background:
       radial-gradient(ellipse 80% 60% at 50% 20%, rgba(123,94,167,.15) 0%, transparent 70%),
       radial-gradient(ellipse 60% 40% at 20% 80%, rgba(0,201,122,.1) 0%, transparent 60%);
   }
-  body.light .hero-logo path { fill: var(--violet); }
-  body.light .hero::after { opacity: 0; }
-  body.light .btn-primary { color: #fff; background: var(--violet); box-shadow: 0 0 24px rgba(123,94,167,.3); }
-  body.light .btn-primary:hover { background: var(--violet-lt); }
+  html[data-scheme="light"] .hero-logo path { fill: var(--violet); }
+  html[data-scheme="light"] .hero::after { opacity: 0; }
+  html[data-scheme="light"] .btn-primary { color: #fff; background: var(--violet); box-shadow: 0 0 24px rgba(123,94,167,.3); }
+  html[data-scheme="light"] .btn-primary:hover { background: var(--violet-lt); }
 
   @media (prefers-reduced-motion: reduce) {
     .hero::before { animation: none; }
@@ -432,8 +424,10 @@ page_start('a-amusement — a social space for everyone', 'landing', $user);
     .uk-banner { padding: 1.25rem; }
   }
 </style>
-</head>
-<body>
+<?php
+$head = ob_get_clean();
+page_start('a social space for everyone', 'landing-page', $user, $head);
+?>
 
 <!-- HERO -->
 <header class="hero">
@@ -568,22 +562,7 @@ page_start('a-amusement — a social space for everyone', 'landing', $user);
 </section>
 
 <footer>
-  <p>© <?= date('Y') ?> The OneLyte Association &nbsp;·&nbsp; <a href="/about.php">About</a> &nbsp;·&nbsp; <a href="/terms.php">Terms</a> &nbsp;·&nbsp; <a href="/privacy.php">Privacy</a></p>
+  <p>© <?= date('Y') ?> The OneLyte Association &nbsp;·&nbsp; <a href="/about.php">About</a></p>
 </footer>
 
-<script>
-(function() {
-  // Theme persistence
-  var saved = localStorage.getItem('aa-theme');
-  if (saved === 'light') document.body.classList.add('light');
-
-  document.querySelector('.theme-toggle').addEventListener('click', function() {
-    document.body.classList.toggle('light');
-    localStorage.setItem('aa-theme', document.body.classList.contains('light') ? 'light' : 'dark');
-  });
-})();
-</script>
-
-</body>
-</html>
 <?php page_end(); ?>

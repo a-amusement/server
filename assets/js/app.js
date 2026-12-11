@@ -1,6 +1,16 @@
 (function () {
+  function csrfToken() {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute('content') : '';
+  }
+
   async function api(url, options) {
-    const res = await fetch(url, options);
+    const opts = Object.assign({}, options, {
+      headers: Object.assign({}, (options && options.headers) || {}, {
+        'X-CSRF-Token': csrfToken(),
+      }),
+    });
+    const res = await fetch(url, opts);
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.ok === false) {
       throw new Error(data.error || 'Request failed');

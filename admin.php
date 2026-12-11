@@ -8,6 +8,7 @@ $message = '';
 $error = '';
 
 if (is_post()) {
+    require_csrf();
     $action = $_POST['action'] ?? '';
     if ($action === 'set_role') {
         $targetId = (int) ($_POST['user_id'] ?? 0);
@@ -86,6 +87,7 @@ app_header($user);
                             <td><?= e($row['email']) ?></td>
                             <td>
                                 <form method="post" class="inline-form">
+                                    <?= csrf_field() ?>
                                     <input type="hidden" name="action" value="set_role">
                                     <input type="hidden" name="user_id" value="<?= (int) $row['id'] ?>">
                                     <select name="role">
@@ -117,6 +119,7 @@ app_header($user);
                     <p><?= e(strlen($post['content']) > 120 ? substr($post['content'], 0, 120) . '…' : $post['content']) ?></p>
                 </div>
                 <form method="post" onsubmit="return confirm('Delete this post?');">
+                    <?= csrf_field() ?>
                     <input type="hidden" name="action" value="delete_post">
                     <input type="hidden" name="post_id" value="<?= (int) $post['id'] ?>">
                     <button type="submit" class="btn btn-ghost btn-sm">Delete</button>

@@ -1,37 +1,83 @@
 # a-amusement server
-Where the project files for the main a-amusement server live!
 
-## Pre-requisites
-* A Linux webhost
-* PHP 8.4
-* PostgreSQL
+The PHP + PostgreSQL server for a-amusement.
 
-## Instructions
-### 1. Server Requirements
+## Requirements
 
-Prepare the pre-req's as shown above
+* A Linux web host with PHP 8.1 or newer (the `pdo_pgsql` and `fileinfo` extensions must be on)
+* PostgreSQL 13 or newer
+* A web server that runs PHP (Apache, nginx + php-fpm, or the PHP built-in server)
 
-### 2. Upload the Application
+## 1. Get the files
 
-Upload all project files to your server, e.g. /var/www/a-amusement (or your host's public_html/web root).
-Ensure the web server's document root points to the app's public folder (or wherever index.php lives).
-Set correct file permissions:
+Put the project files on the server, for example in `/var/www/a-amusement`, and point the web
+server document root at that folder (the folder that holds `index.php`).
 
-   chown -R www-data:www-data /var/www/a-amusement
-   find /var/www/a-amusement -type d -exec chmod 755 {} \;
-   find /var/www/a-amusement -type f -exec chmod 644 {} \;
-### 3. Create the PostgreSQL Database
+Set the owner and the permissions:
 
-On the host (or via your hosting control panel's database tool):
+    chown -R www-data:www-data /var/www/a-amusement
+    find /var/www/a-amusement -type d -exec chmod 755 {} \;
+    find /var/www/a-amusement -type f -exec chmod 644 {} \;
 
-sudo -u postgres psql
-CREATE DATABASE aamusement;
-CREATE USER aamusement_user WITH ENCRYPTED PASSWORD 'choose-a-strong-password';
-GRANT ALL PRIVILEGES ON DATABASE aamusement TO aamusement_user;
-\q
+The web server must be able to write to `uploads/` (post images and avatars):
 
-### 4. Configure Database Connection
-sudonano into config.php and set up your database and set up your database. It's usually not nessecary to edit the port on most occasions
+    mkdir -p /var/www/a-amusement/uploads
+    chown -R www-data:www-data /var/www/a-amusement/uploads
 
-After this run setup.php to configure the databases! 
-And just like that, you now have a-amusement!
+## 2. Create the database
+
+    sudo -u postgres psql
+    CREATE DATABASE aamusement;
+    CREATE USER aamusement_user WITH ENCRYPTED PASSWORD 'choose-a-strong-password';
+    GRANT ALL PRIVILEGES ON DATABASE aamusement TO aamusement_user;
+    \c aamusement
+    GRANT ALL ON SCHEMA public TO aamusement_user;
+    \q
+
+## 3. Configure the connection
+
+    cp config.example.php config.php
+
+Edit `config.php` and set `host`, `port`, `name`, `user` and `password`.
+Do not commit `config.php`: it is in `.gitignore` because it holds the password.
+
+## 4. Create the tables
+
+Run the setup script once, from the command line:
+
+    php setup.php
+
+Then delete it, because it is not needed after the first run:
+
+    rm setup.php
+
+If you cannot use the command line, you can open `/setup.php` once in the browser. It refuses to
+run again after the first account exists.
+
+## 5. Create the first administrator
+
+1. Register a normal account at `/register.php`.
+2. Make it an administrator in psql:
+
+       UPDATE users SET role = 'admin' WHERE username = 'your-username';
+
+Every new account starts as `user`, so nobody can give themselves admin rights.
+
+## Local development
+
+    php -S localhost:8000
+
+Then open <http://localhost:8000>.
+
+## Pages and endpoints
+
+| Path | What it does |
+| --- | --- |
+| `/` | Landing page |
+| `/about` | About page |
+| `/home` | Feed (needs login) |
+| `/login.php`, `/register.php`, `/logout.php` | Accounts |
+| `/profile.php?u=name` | A user profile |
+| `/settings.php` | Profile, avatar and theme settings |
+| `/admin.php` | Roles and moderation (admin only) |
+| `/api/*.php` | JSON endpoints used by the browser |

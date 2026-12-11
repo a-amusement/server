@@ -7,6 +7,7 @@ $user = current_user();
 $error = '';
 
 if (is_post()) {
+    require_csrf();
     $email = trim($_POST['email'] ?? '');
     $password = $_POST['password'] ?? '';
 
@@ -20,6 +21,7 @@ if (is_post()) {
             $error = 'Invalid email or password.';
         } else {
             start_session();
+            session_regenerate_id(true);
             $_SESSION['user_id'] = (int) $row['id'];
             header('Location: /home');
             exit;
@@ -40,6 +42,7 @@ app_header($user);
         <div class="alert alert-error"><?= e($error) ?></div>
         <?php endif; ?>
         <form method="post" class="form-grid">
+            <?= csrf_field() ?>
             <label>
                 Email
                 <input type="email" name="email" required autocomplete="email" value="<?= e($_POST['email'] ?? '') ?>">

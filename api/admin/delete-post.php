@@ -12,6 +12,8 @@ if (!is_post()) {
     json_error('Method not allowed', 405);
 }
 
+require_csrf();
+
 $input = json_decode(file_get_contents('php://input') ?: '{}', true) ?: [];
 $postId = (int) ($input['post_id'] ?? 0);
 if ($postId <= 0) {
