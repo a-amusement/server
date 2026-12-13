@@ -1,0 +1,554 @@
+// Request router for the a-amusement Worker.
+
+import { ensureSchema } from './db.js';
+import { nowIso, redirect, randomHex } from './util.js';
+import { handleApiV1, hashToken } from './api-v1.js';
+import { isSameOriginRequest } from '@freebuff/auth';
+import {
+  loadSession,
+  startSession,
+  destroySession,
+  csrfToken,
+  csrfValid,
+  hashPassword,
+  verifyPassword,
+  isAdmin,
+  noPasswordHash,
+} from './auth.js';
+import {
+  freebuffAuth,
+  siteOrigin,
+  signInUrl,
+  userIdForSub,
+  subForUser,
+  linkAccount,
+  unlinkUser,
+  unlinkSub,
+} from './freebuff.js';
+import { assets } from './layout.js';
+import { fetchPostPage } from './feed.js';
+import { saveUpload, serveUpload } from './uploads.js';
+import { handleApi } from './api.js';
+import { landingPage } from './pages/landing.js';
+import { aboutPage } from './pages/about.js';
+import { homePage } from './pages/home.js';
+import { profilePage, notFoundPage } from './pages/profile.js';
+import { loginPage, registerPage } from './pages/auth-pages.js';
+import { settingsPage, adminPage } from './pages/settings-admin.js';
+import { linkPage } from './pages/link-page.js';
+import { apiDocsPage } from './pages/api-docs.js';
+
+function withCookie(session, response) {
+  if (!session.setCookie) return response;
+  const headers = new Headers(response.headers);
+  headers.append('Set-Cookie', session.setCookie);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+async function currentUserRow(env, id) {
+  return env.DB.prepare(
+    'SELECT id, username, email, display_name, bio, avatar_path, role, theme, created_at FROM users WHERE id = ?'
+  )
+    .bind(id)
+    .first();
+}
+
+function servedAsset(pathname) {
+  const asset = assets[pathname];
+  if (!asset) return null;
+  return new Response(asset.body, {
+    headers: {
+      'Content-Type': asset.type,
+      'Cache-Control': 'public, max-age=600',
+    },
+  });
+}
+
+async function handlePage(request, env, url, session) {
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+  const isPost = request.method === 'POST';
+  const token = await csrfToken(env, url, session);
+  // Freebuff sign in is available only when the deployment sets its config.
+  const freebuffOn = Boolean(freebuffAuth(env, request));
+
+  if (path === '/auth/link.php') {
+    const auth = freebuffAuth(env, request);
+    if (!auth) {
+      return new Response(notFoundPage(session.user, token), {
+        status: 404,
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
+
+    let form = null;
+    let action = '';
+    if (isPost) {
+      // The visitor's own address may be a custom domain of this site.
+      if (!isSameOriginRequest(request, siteOrigin(env, request))) {
+        return new Response('Forbidden', {
+          status: 403,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        });
+      }
+      form = await request.formData();
+      action = String(form.get('action') || '');
+      if (!csrfValid(request, session, form)) {
+        return new Response(
+          linkPage(null, token, {
+            error: 'Your session expired. Reload the page and try again.',
+            viewer: session.user,
+          }),
+          { status: 419, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
+        );
+      }
+      // Unlinking only needs the a-amusement session, not Freebuff.
+      if (action === 'unlink') {
+        if (!session.user) return redirect('/login.php');
+        await unlinkUser(env, session.user.id);
+        return redirect('/settings.php');
+      }
+    }
+
+    const fbUser = await auth.getUser(request);
+    if (!fbUser) return redirect(signInUrl('/auth/link.php'));
+
+    const linkedId = await userIdForSub(env, fbUser.sub);
+    if (linkedId) {
+      const linkedUser = await currentUserRow(env, linkedId);
+      if (linkedUser) {
+        if (!session.user || Number(session.user.id) !== Number(linkedId)) {
+          await startSession(env, url, session, Number(linkedId));
+        }
+        return redirect('/home');
+      }
+      await unlinkSub(env, fbUser.sub);
+    }
+
+    let error = '';
+    let username = '';
+
+    if (form) {
+      if (action === 'link') {
+        const email = String(form.get('email') || '').trim();
+        const password = String(form.get('password') || '');
+        if (email === '' || password === '') {
+          error = 'Enter your email and password.';
+        } else {
+          const row = await env.DB.prepare(
+            'SELECT id, password_hash FROM users WHERE lower(email) = lower(?) OR lower(username) = lower(?)'
+          )
+            .bind(email, email)
+            .first();
+          if (!row || !(await verifyPassword(password, row.password_hash))) {
+            error = 'That email and password do not match an account.';
+          } else if (await subForUser(env, row.id)) {
+            error = 'That account is already linked to another Freebuff account.';
+          } else {
+            await linkAccount(env, fbUser.sub, row.id);
+            await startSession(env, url, session, Number(row.id));
+            return redirect('/home');
+          }
+        }
+      } else if (action === 'create') {
+        username = String(form.get('username') || '').trim().toLowerCase();
+        const email = String(fbUser.email || '').trim();
+        if (!/^[a-z0-9_]{3,32}$/.test(username)) {
+          error = 'Username must be 3–32 characters: letters, numbers, underscore.';
+        } else if (await env.DB.prepare('SELECT 1 AS yes FROM users WHERE username = ?').bind(username).first()) {
+          error = 'That username is taken.';
+        } else if (email && (await env.DB.prepare('SELECT 1 AS yes FROM users WHERE email = ?').bind(email).first())) {
+          error = 'An a-amusement account already uses the email of your Freebuff account. Sign in with that account to link it.';
+        } else {
+          const created = nowIso();
+          const displayName = String(fbUser.name || '').trim().slice(0, 64) || username;
+          const row = await env.DB.prepare(
+            `INSERT INTO users (username, email, password_hash, display_name, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?) RETURNING id`
+          )
+            .bind(username, email || `${username}@freebuff.invalid`, noPasswordHash(), displayName, created, created)
+            .first();
+          await linkAccount(env, fbUser.sub, row.id);
+          await startSession(env, url, session, Number(row.id));
+          return redirect('/home');
+        }
+      } else if (action === 'current') {
+        if (!session.user) {
+          error = 'Log in to a-amusement first.';
+        } else if (await subForUser(env, session.user.id)) {
+          error = 'That account is already linked to another Freebuff account.';
+        } else {
+          await linkAccount(env, fbUser.sub, session.user.id);
+          return redirect('/settings.php');
+        }
+      } else {
+        error = 'Unknown action.';
+      }
+    }
+
+    return new Response(linkPage(fbUser, token, { error, username, viewer: session.user }), {
+      status: error ? 400 : 200,
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+
+  if (path === '/' || path === '/index.php') {
+    return new Response(landingPage(session.user, token), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+
+  if (path === '/about' || path === '/about.php') {
+    return new Response(aboutPage(session.user, token), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+
+  if (path === '/api-docs' || path === '/api-docs.php') {
+    return new Response(apiDocsPage(session.user, token, url.origin), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+
+  if (path === '/home') {
+    if (!session.user) return redirect('/login.php');
+    let page = { posts: [], hasMore: false, cursor: '' };
+    let feedError = '';
+    try {
+      page = await fetchPostPage(env, { viewerId: Number(session.user.id) });
+    } catch (err) {
+      console.error('feed failed', err);
+      feedError = 'Could not load the feed. Please try again shortly.';
+    }
+    return new Response(homePage(session.user, token, page, feedError), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+
+  if (path === '/profile.php') {
+    const username = String(url.searchParams.get('u') || '').trim();
+    if (username === '') return redirect('/');
+    const profile = await env.DB.prepare(
+      'SELECT id, username, email, display_name, bio, avatar_path, role, theme, created_at FROM users WHERE username = ?'
+    )
+      .bind(username)
+      .first();
+    if (!profile) {
+      return new Response(notFoundPage(session.user, token), {
+        status: 404,
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
+    const page = await fetchPostPage(env, {
+      userId: Number(profile.id),
+      viewerId: session.user ? Number(session.user.id) : null,
+    });
+    return new Response(profilePage(session.user, token, profile, page), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+
+  if (path === '/login.php') {
+    if (isPost) {
+      const form = await request.formData();
+      if (!csrfValid(request, session, form)) {
+        return new Response(
+          loginPage(session.user, token, { error: 'Your session expired. Reload the page and try again.', freebuff: freebuffOn }),
+          { status: 419, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
+        );
+      }
+      const email = String(form.get('email') || '').trim();
+      const password = String(form.get('password') || '');
+      if (email === '' || password === '') {
+        return new Response(loginPage(session.user, token, { error: 'Email and password are required.', email, freebuff: freebuffOn }), {
+          status: 400,
+          headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+        });
+      }
+      // The email is matched without letter case, and the username works too.
+      const row = await env.DB.prepare(
+        'SELECT id, password_hash FROM users WHERE lower(email) = lower(?) OR lower(username) = lower(?)'
+      )
+        .bind(email, email)
+        .first();
+      if (!row || !(await verifyPassword(password, row.password_hash))) {
+        return new Response(loginPage(session.user, token, { error: 'Invalid email, username or password.', email, freebuff: freebuffOn }), {
+          status: 401,
+          headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+        });
+      }
+      await startSession(env, url, session, Number(row.id));
+      return redirect('/home');
+    }
+    return new Response(loginPage(session.user, token, { freebuff: freebuffOn }), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+
+  if (path === '/register.php') {
+    if (isPost) {
+      const form = await request.formData();
+      if (!csrfValid(request, session, form)) {
+        return new Response(
+          registerPage(session.user, token, { error: 'Your session expired. Reload the page and try again.', freebuff: freebuffOn }),
+          { status: 419, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
+        );
+      }
+      const username = String(form.get('username') || '').trim().toLowerCase();
+      const email = String(form.get('email') || '').trim();
+      const password = String(form.get('password') || '');
+      const displayName = String(form.get('display_name') || '').trim();
+      const values = { username, displayName, email };
+      let error = '';
+      if (!/^[a-z0-9_]{3,32}$/.test(username)) {
+        error = 'Username must be 3–32 characters: letters, numbers, underscore.';
+      } else if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+        error = 'Enter a valid email address.';
+      } else if (password.length < 8) {
+        error = 'Password must be at least 8 characters.';
+      }
+      if (error) {
+        return new Response(registerPage(session.user, token, { error, ...values, freebuff: freebuffOn }), {
+          status: 400,
+          headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+        });
+      }
+      const created = nowIso();
+      try {
+        const row = await env.DB.prepare(
+          `INSERT INTO users (username, email, password_hash, display_name, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?) RETURNING id`
+        )
+          .bind(username, email, await hashPassword(password), displayName !== '' ? displayName : username, created, created)
+          .first();
+        await startSession(env, url, session, Number(row.id));
+        return redirect('/home');
+      } catch (err) {
+        const taken = /UNIQUE|constraint/i.test(String(err && err.message));
+        return new Response(
+          registerPage(session.user, token, {
+            error: taken ? 'Username or email is already taken.' : 'Could not create account. Please try again.',
+            ...values,
+            freebuff: freebuffOn,
+          }),
+          { status: 400, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
+        );
+      }
+    }
+    return new Response(registerPage(session.user, token, { freebuff: freebuffOn }), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+
+  if (path === '/logout.php') {
+    await destroySession(env, session);
+    return redirect('/');
+  }
+
+  if (path === '/settings.php') {
+    if (!session.user) return redirect('/login.php');
+    let message = '';
+    let error = '';
+    let newToken = '';
+    if (isPost) {
+      const form = await request.formData();
+      if (!csrfValid(request, session, form)) {
+        error = 'Your session expired. Reload the page and try again.';
+      } else if (String(form.get('action') || '') === 'create_token') {
+        const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM api_tokens WHERE user_id = ?')
+          .bind(session.user.id)
+          .first();
+        if (Number(count.n) >= 10) {
+          error = 'You can keep 10 tokens. Revoke one first.';
+        } else {
+          const name = String(form.get('name') || '').trim().slice(0, 60) || 'Token';
+          newToken = 'aa_' + randomHex(20);
+          await env.DB.prepare(
+            'INSERT INTO api_tokens (user_id, name, token_hash, created_at) VALUES (?, ?, ?, ?)'
+          )
+            .bind(session.user.id, name, await hashToken(newToken), nowIso())
+            .run();
+          message = 'Token created. Copy it now; the site will not show it again.';
+        }
+      } else if (String(form.get('action') || '') === 'revoke_token') {
+        const tokenId = Number(form.get('token_id') || 0);
+        await env.DB.prepare('DELETE FROM api_tokens WHERE id = ? AND user_id = ?')
+          .bind(tokenId, session.user.id)
+          .run();
+        message = 'Token revoked.';
+      } else {
+        const displayName = String(form.get('display_name') || '').trim();
+        const bio = String(form.get('bio') || '').trim();
+        let theme = String(form.get('theme') || 'system');
+        if (!['light', 'dark', 'system'].includes(theme)) theme = 'system';
+        let avatarPath = session.user.avatar_path || '';
+        const file = form.get('avatar');
+        if (file instanceof File && file.size > 0) {
+          try {
+            avatarPath = await saveUpload(env, file, 'avatars');
+          } catch (err) {
+            error = err.message;
+          }
+        }
+        if (!error) {
+          await env.DB.prepare(
+            'UPDATE users SET display_name = ?, bio = ?, avatar_path = ?, theme = ?, updated_at = ? WHERE id = ?'
+          )
+            .bind(displayName !== '' ? displayName : session.user.username, bio, avatarPath, theme, nowIso(), session.user.id)
+            .run();
+          session.user = await currentUserRow(env, session.user.id);
+          message = 'Profile updated.';
+        }
+      }
+    }
+    const freebuffLinked = freebuffOn ? Boolean(await subForUser(env, session.user.id)) : false;
+    const { results: tokenRows } = await env.DB.prepare(
+      'SELECT id, name, created_at, last_used_at FROM api_tokens WHERE user_id = ? ORDER BY id DESC'
+    )
+      .bind(session.user.id)
+      .all();
+    const tokens = (tokenRows || []).map((row) => ({
+      id: Number(row.id),
+      name: row.name,
+      created_at: row.created_at,
+      last_used_at: row.last_used_at,
+    }));
+    return new Response(
+      settingsPage(session.user, token, { message, error, freebuff: freebuffOn, freebuffLinked, tokens, newToken }),
+      {
+        status: error ? 400 : 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      }
+    );
+  }
+
+  if (path === '/admin.php') {
+    if (!session.user) return redirect('/login.php');
+    if (!isAdmin(session.user)) {
+      return new Response('Forbidden', { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    }
+    let message = '';
+    let error = '';
+    if (isPost) {
+      const form = await request.formData();
+      if (!csrfValid(request, session, form)) {
+        error = 'Your session expired. Reload the page and try again.';
+      } else {
+        const action = String(form.get('action') || '');
+        if (action === 'set_role') {
+          const targetId = Number(form.get('user_id') || 0);
+          const role = String(form.get('role') || 'user');
+          if (!['user', 'moderator', 'admin'].includes(role)) {
+            error = 'Invalid role.';
+          } else if (targetId === Number(session.user.id) && role !== 'admin') {
+            error = 'You cannot remove your own admin role.';
+          } else {
+            await env.DB.prepare('UPDATE users SET role = ?, updated_at = ? WHERE id = ?')
+              .bind(role, nowIso(), targetId)
+              .run();
+            message = 'Role updated.';
+          }
+        } else if (action === 'delete_post') {
+          const postId = Number(form.get('post_id') || 0);
+          if (postId > 0) {
+            await env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(postId).run();
+            message = 'Post deleted.';
+          }
+        }
+      }
+    }
+    const users = await env.DB.prepare(
+      'SELECT id, username, display_name, email, role, created_at FROM users ORDER BY created_at ASC'
+    ).all();
+    const recentPosts = await env.DB.prepare(
+      `SELECT p.id, p.content, p.created_at, u.username
+       FROM posts p JOIN users u ON u.id = p.user_id
+       ORDER BY p.created_at DESC, p.id DESC LIMIT 20`
+    ).all();
+    return new Response(
+      adminPage(session.user, token, {
+        users: users.results || [],
+        recentPosts: recentPosts.results || [],
+        message,
+        error,
+      }),
+      { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  if (path === '/setup.php') {
+    const row = await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first();
+    return new Response(
+      `The tables are created automatically. Users in the database: ${Number(row.n)}.\n` +
+        'To make yourself an admin, run: UPDATE users SET role = \'admin\' WHERE username = \'your-name\'; in the D1 console.\n',
+      { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  return new Response('Not found', {
+    status: 404,
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+  });
+}
+
+async function handle(request, env, url) {
+  if (url.pathname.startsWith('/assets/')) {
+    const asset = servedAsset(url.pathname);
+    if (asset) return asset;
+    return new Response('Not found', { status: 404 });
+  }
+
+  if (url.pathname.startsWith('/uploads/')) {
+    return serveUpload(env, url.pathname);
+  }
+
+  const session = await loadSession(request, env, url);
+
+  if (url.pathname === '/api/v1' || url.pathname.startsWith('/api/v1/')) {
+    return withCookie(session, await handleApiV1(request, env, url));
+  }
+
+  if (url.pathname.startsWith('/api/')) {
+    return withCookie(session, await handleApi(request, env, url, session));
+  }
+
+  return withCookie(session, await handlePage(request, env, url, session));
+}
+
+async function handleRequest(request, env) {
+  const url = new URL(request.url);
+  try {
+    await ensureSchema(env);
+    return await handle(request, env, url);
+  } catch (err) {
+    console.error('request failed', url.pathname, err && err.stack ? err.stack : err);
+    return new Response('Something went wrong. Please try again shortly.', {
+      status: 500,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    });
+  }
+}
+
+// Freebuff serves /auth/freebuff/* and keeps its session fresh. Without its
+// config, as in local development, the app runs without it.
+const wrapped = new Map();
+
+function withFreebuff(request, env) {
+  const auth = freebuffAuth(env, request);
+  if (!auth) return handleRequest(request, env);
+  let fetchHandler = wrapped.get(auth);
+  if (!fetchHandler) {
+    fetchHandler = auth.wrap(handleRequest);
+    wrapped.set(auth, fetchHandler);
+  }
+  return fetchHandler(request, env);
+}
+
+export default {
+  fetch(request, env) {
+    return withFreebuff(request, env);
+  },
+};

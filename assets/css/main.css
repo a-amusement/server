@@ -338,6 +338,7 @@ html[data-scheme="dark"] .theme-icon-dark {
 }
 
 .avatar {
+  display: block;
   width: 44px;
   height: 44px;
   border-radius: 999px;
@@ -547,11 +548,39 @@ html[data-scheme="dark"] .theme-icon-dark {
 
 @media (max-width: 960px) {
   .page-shell {
-    grid-template-columns: 1fr;
+    /* minmax(0, 1fr) lets long code lines scroll inside their box instead of widening the page. */
+    grid-template-columns: minmax(0, 1fr);
+    transition: row-gap 0.28s ease;
   }
 
   .sidebar-right {
     display: none;
+  }
+
+  .welcome-card {
+    overflow: hidden;
+    transition: height 0.28s ease, padding 0.28s ease, border-width 0.28s ease,
+      opacity 0.22s ease, transform 0.28s ease;
+  }
+
+  .welcome-card.is-stowed {
+    height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    border-width: 0;
+    opacity: 0;
+    transform: translateY(-0.5rem);
+  }
+
+  .page-shell.welcome-stowed {
+    row-gap: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-card,
+  .page-shell {
+    transition: none;
   }
 }
 
@@ -614,4 +643,99 @@ html[data-scheme="dark"] .theme-icon-dark {
 
 .admin-post-row p {
   margin: 0.35rem 0 0;
+}
+
+/* API documentation and tokens. */
+.feed-column > * {
+  min-width: 0;
+}
+
+.api-docs .profile-card {
+  min-width: 0;
+}
+
+.api-code {
+  max-width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.85rem 1rem;
+  margin: 0.75rem 0;
+  overflow-x: auto;
+  font-size: 0.85rem;
+  line-height: 1.55;
+}
+
+.api-code code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre;
+}
+
+.api-table-wrap {
+  overflow-x: auto;
+}
+
+.api-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.5rem 0 1rem;
+}
+
+.api-table th,
+.api-table td {
+  text-align: left;
+  padding: 0.55rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  font-size: 0.9rem;
+}
+
+.api-method {
+  display: inline-block;
+  min-width: 4.2rem;
+  text-align: center;
+  padding: 0.15rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.api-method-get {
+  color: #0f766e;
+}
+
+.api-method-post {
+  color: #4338ca;
+}
+
+.api-method-delete {
+  color: #b91c1c;
+}
+
+.api-token-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.api-token-row .muted {
+  display: block;
+  font-size: 0.85rem;
+}
+
+/* api-docs-mobile: keep the tables inside the page */
+.api-docs p code,
+.api-docs li code,
+.api-table td code {
+  word-break: break-word;
+}
+
+.api-docs .inline-form input {
+  min-width: 0;
 }

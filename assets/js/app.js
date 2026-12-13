@@ -25,11 +25,18 @@
     }
   }
 
+  function avatarHtml(url) {
+    if (!url || url.indexOf('default-avatar.svg') !== -1) {
+      return '<svg class="avatar" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><circle cx="32" cy="32" r="32" fill="var(--surface-2)"/><circle cx="32" cy="26" r="10" fill="var(--muted)"/><ellipse cx="32" cy="50" rx="18" ry="12" fill="var(--muted)"/></svg>';
+    }
+    return '<img src="' + escapeHtml(url) + '" alt="" class="avatar">';
+  }
+
   function renderComment(comment) {
     const el = document.createElement('div');
     el.className = 'comment-item';
     el.innerHTML = `
-      <img src="${comment.avatar_url}" alt="" class="avatar">
+      ${avatarHtml(comment.avatar_url)}
       <div class="comment-body">
         <strong>${escapeHtml(comment.display_name || comment.username)}</strong>
         <span class="muted">@${escapeHtml(comment.username)} · ${escapeHtml(comment.time_ago)}</span>
@@ -212,6 +219,53 @@
           loadMore.disabled = false;
         }
       });
+    }
+
+    // On a narrow screen the welcome card sits above the feed. Slide it away after a short scroll.
+    const welcomeCard = document.querySelector('.welcome-card');
+    if (welcomeCard) {
+      const shell = welcomeCard.closest('.page-shell');
+      const narrow = window.matchMedia('(max-width: 960px)');
+      let stowed = false;
+      const applyStow = (hide) => {
+        if (hide === stowed) {
+          return;
+        }
+        stowed = hide;
+        if (hide) {
+          // Pin the real height first, so the box can animate down to 0.
+          welcomeCard.style.height = welcomeCard.offsetHeight + 'px';
+          welcomeCard.classList.add('is-stowed');
+          if (shell) {
+            shell.classList.add('welcome-stowed');
+          }
+          requestAnimationFrame(() => {
+            welcomeCard.style.height = '0px';
+          });
+        } else {
+          welcomeCard.classList.remove('is-stowed');
+          if (shell) {
+            shell.classList.remove('welcome-stowed');
+          }
+          welcomeCard.style.height = '';
+          const full = welcomeCard.offsetHeight;
+          welcomeCard.style.height = '0px';
+          void welcomeCard.offsetHeight;
+          welcomeCard.style.height = full + 'px';
+        }
+      };
+      welcomeCard.addEventListener('transitionend', (event) => {
+        if (event.propertyName === 'height' && !stowed) {
+          welcomeCard.style.height = '';
+        }
+      });
+      const syncWelcome = () => {
+        const limit = stowed ? 40 : 80;
+        applyStow(narrow.matches && window.scrollY > limit);
+      };
+      window.addEventListener('scroll', syncWelcome, { passive: true });
+      narrow.addEventListener('change', syncWelcome);
+      syncWelcome();
     }
   });
 })();

@@ -1,0 +1,493 @@
+// Public JSON API, version 1, for custom clients (scripts, apps, bots).
+// Clients sign in with a personal token: Authorization: Bearer aa_<hex>.
+// The same code serves preview and production. See pages/api-docs.js.
+
+import { nowIso, avatarUrl, postImageUrl } from './util.js';
+import { fetchPosts, postCursor } from './feed.js';
+import { saveUpload } from './uploads.js';
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+  'Access-Control-Max-Age': '86400',
+};
+
+// One client gets this many requests in each minute. A token and an IP address
+// each have their own count, so two scripts on one network do not block each other.
+const RATE_LIMIT = 60;
+const RATE_WINDOW = 60;
+
+function reply(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...CORS,
+    },
+  });
+}
+
+function fail(message, status = 400, code = '') {
+  const body = { ok: false, error: message };
+  if (code) body.code = code;
+  return reply(body, status);
+}
+
+/** A token is shown once. Only its SHA-256 hash is stored. */
+export async function hashToken(token) {
+  const bytes = new TextEncoder().encode(token);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** The user behind the Authorization header, or null. */
+export async function userForToken(env, request) {
+  const header = String(request.headers.get('Authorization') || '');
+  const match = /^Bearer\s+(\S+)$/i.exec(header);
+  if (!match) return null;
+  const token = match[1];
+  if (!token.startsWith('aa_') || token.length < 20) return null;
+
+  const hash = await hashToken(token);
+  const row = await env.DB.prepare(
+    `SELECT t.id AS token_id, t.last_used_at, u.id, u.username, u.email, u.display_name, u.bio,
+            u.avatar_path, u.role, u.created_at
+     FROM api_tokens t
+     JOIN users u ON u.id = t.user_id
+     WHERE t.token_hash = ?`
+  )
+    .bind(hash)
+    .first();
+  if (!row) return null;
+
+  const user = {
+    id: Number(row.id),
+    username: row.username,
+    email: row.email,
+    display_name: row.display_name,
+    bio: row.bio,
+    avatar_path: row.avatar_path,
+    role: row.role,
+    created_at: row.created_at,
+  };
+
+  // One write per token per hour is enough for a "last used" mark.
+  const staleBefore = new Date(Date.now() - 3600 * 1000).toISOString();
+  if (!row.last_used_at || row.last_used_at < staleBefore) {
+    await env.DB.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?')
+      .bind(nowIso(), row.token_id)
+      .run();
+  }
+
+  return { tokenId: Number(row.token_id), user };
+}
+
+function publicUser(user, base, extra = {}) {
+  return {
+    username: user.username,
+    display_name: user.display_name || user.username,
+    bio: user.bio || '',
+    avatar_url: avatarUrl(user),
+    role: user.role,
+    created_at: user.created_at,
+    profile_url: `${base}/profile.php?u=${encodeURIComponent(user.username)}`,
+    ...extra,
+  };
+}
+
+function publicPost(post, base) {
+  return {
+    id: post.id,
+    content: post.content,
+    image_url: post.image_path ? `${base}${postImageUrl(post.image_path)}` : null,
+    created_at: post.created_at,
+    url: `${base}/post.php?id=${post.id}`,
+    author: {
+      username: post.username,
+      display_name: post.display_name || post.username,
+      avatar_url: avatarUrl({ avatar_path: post.avatar_path }),
+      profile_url: `${base}/profile.php?u=${encodeURIComponent(post.username)}`,
+    },
+    likes: post.likes,
+    comments: post.comments,
+    liked: post.liked,
+  };
+}
+
+async function readInput(request) {
+  const type = String(request.headers.get('Content-Type') || '').toLowerCase();
+  if (type.includes('multipart/form-data')) {
+    try {
+      const form = await request.formData();
+      return { fields: form, text: (name) => String(form.get(name) || '').trim() };
+    } catch {
+      return { fields: null, text: () => '' };
+    }
+  }
+  let data = {};
+  try {
+    data = (await request.json()) || {};
+  } catch {
+    data = {};
+  }
+  if (typeof data !== 'object' || data === null) data = {};
+  return { fields: null, text: (name) => String(data[name] === undefined ? '' : data[name]).trim() };
+}
+
+async function findPost(env, postId) {
+  const row = await env.DB.prepare(
+    `SELECT p.id, p.user_id, p.content, p.image_path, p.created_at, p.updated_at,
+            u.username, u.display_name, u.avatar_path,
+            (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes,
+            (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments
+     FROM posts p JOIN users u ON u.id = p.user_id WHERE p.id = ?`
+  )
+    .bind(postId)
+    .first();
+  if (!row) return null;
+  return {
+    ...row,
+    id: Number(row.id),
+    user_id: Number(row.user_id),
+    likes: Number(row.likes),
+    comments: Number(row.comments),
+  };
+}
+
+function parsePostId(raw) {
+  const id = Number(raw);
+  return Number.isInteger(id) && id > 0 ? id : 0;
+}
+
+function decodeCursor(value) {
+  const text = String(value || '').trim();
+  const sep = text.indexOf('|');
+  if (sep <= 0) return { beforeCreatedAt: null, beforeId: null };
+  const time = text.slice(0, sep);
+  const idText = text.slice(sep + 1);
+  if (!/^\d+$/.test(idText)) return { beforeCreatedAt: null, beforeId: null };
+  return { beforeCreatedAt: time, beforeId: Number(idText) };
+}
+
+async function userByName(env, username) {
+  return env.DB.prepare(
+    'SELECT id, username, display_name, bio, avatar_path, role, created_at FROM users WHERE lower(username) = lower(?)'
+  )
+    .bind(username)
+    .first();
+}
+
+function clientKey(request, who) {
+  if (who) return `token:${who.tokenId}`;
+  const ip = String(request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || '')
+    .split(',')[0]
+    .trim();
+  return `ip:${ip || 'unknown'}`;
+}
+
+/** Count this request for its key and window. One row per key. */
+async function countRequest(env, key, windowStart) {
+  const row = await env.DB.prepare(
+    `INSERT INTO api_rate (key, window_start, count) VALUES (?, ?, 1)
+     ON CONFLICT(key) DO UPDATE SET
+       count = CASE WHEN api_rate.window_start = excluded.window_start THEN api_rate.count + 1 ELSE 1 END,
+       window_start = excluded.window_start
+     RETURNING count`
+  )
+    .bind(key, windowStart)
+    .first();
+  return row ? Number(row.count) : 1;
+}
+
+function limitHeaders(count, resetAt) {
+  return {
+    'X-RateLimit-Limit': String(RATE_LIMIT),
+    'X-RateLimit-Remaining': String(Math.max(0, RATE_LIMIT - count)),
+    'X-RateLimit-Reset': String(resetAt),
+  };
+}
+
+/** The public API, with a rate limit for each token or client address. */
+export async function handleApiV1(request, env, url) {
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: CORS });
+  }
+
+  const who = await userForToken(env, request);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const windowStart = nowSec - (nowSec % RATE_WINDOW);
+  const resetAt = windowStart + RATE_WINDOW;
+
+  let count = 0;
+  try {
+    count = await countRequest(env, clientKey(request, who), windowStart);
+  } catch {
+    // If the counter cannot be read, the API still answers.
+    count = 0;
+  }
+
+  if (count > RATE_LIMIT) {
+    const wait = Math.max(1, resetAt - nowSec);
+    return new Response(
+      JSON.stringify({
+        ok: false,
+        error: `Too many requests. Try again in ${wait} seconds.`,
+        code: 'rate_limited',
+      }),
+      {
+        status: 429,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Retry-After': String(wait),
+          ...limitHeaders(count, resetAt),
+          ...CORS,
+        },
+      }
+    );
+  }
+
+  const response = await routeApiV1(request, env, url, who);
+  const headers = new Headers(response.headers);
+  for (const [name, value] of Object.entries(limitHeaders(count, resetAt))) {
+    headers.set(name, value);
+  }
+  return new Response(response.body, { status: response.status, headers });
+}
+
+async function routeApiV1(request, env, url, who) {
+  const base = new URL(request.url).origin;
+  const parts = url.pathname.replace(/^\/api\/v1\/?/, '').split('/').filter(Boolean);
+  const method = request.method;
+
+  // GET /api/v1
+  if (parts.length === 0 || (parts.length === 1 && parts[0] === 'index')) {
+    if (method !== 'GET') return fail('Method not allowed.', 405, 'method_not_allowed');
+    return reply({
+      ok: true,
+      name: 'a-amusement API',
+      version: 1,
+      docs: `${base}/api-docs`,
+      authentication: 'Send Authorization: Bearer <token>. Create a token in Settings.',
+    });
+  }
+
+  // GET /api/v1/me
+  if (parts.length === 1 && parts[0] === 'me') {
+    if (method !== 'GET') return fail('Method not allowed.', 405, 'method_not_allowed');
+    if (!who) return fail('Authentication required. Send a token in the Authorization header.', 401, 'unauthorized');
+    const posts = await env.DB.prepare('SELECT COUNT(*) AS n FROM posts WHERE user_id = ?')
+      .bind(who.user.id)
+      .first();
+    return reply({
+      ok: true,
+      user: publicUser(who.user, base, { email: who.user.email, posts: Number(posts.n) }),
+    });
+  }
+
+  // GET /api/v1/users/<username>
+  if (parts.length === 2 && parts[0] === 'users') {
+    if (method !== 'GET') return fail('Method not allowed.', 405, 'method_not_allowed');
+    const user = await userByName(env, parts[1]);
+    if (!user) return fail('User not found.', 404, 'not_found');
+    const posts = await env.DB.prepare('SELECT COUNT(*) AS n FROM posts WHERE user_id = ?')
+      .bind(user.id)
+      .first();
+    return reply({ ok: true, user: publicUser(user, base, { posts: Number(posts.n) }) });
+  }
+
+  // /api/v1/posts
+  if (parts.length === 1 && parts[0] === 'posts') {
+    if (method === 'GET') {
+      const limitRaw = Number(url.searchParams.get('limit') || 20);
+      const limit = Math.max(1, Math.min(100, Number.isFinite(limitRaw) ? Math.trunc(limitRaw) : 20));
+      const username = String(url.searchParams.get('username') || '').trim();
+      const cursor = decodeCursor(url.searchParams.get('cursor'));
+
+      let userId = null;
+      if (username !== '') {
+        const found = await userByName(env, username);
+        if (!found) return fail('User not found.', 404, 'not_found');
+        userId = Number(found.id);
+      }
+
+      const rows = await fetchPosts(env, {
+        limit: limit + 1,
+        beforeCreatedAt: cursor.beforeCreatedAt,
+        beforeId: cursor.beforeId,
+        userId,
+        viewerId: who ? who.user.id : null,
+      });
+      const hasMore = rows.length > limit;
+      if (hasMore) rows.pop();
+      const last = rows.length ? rows[rows.length - 1] : null;
+
+      return reply({
+        ok: true,
+        posts: rows.map((post) => publicPost(post, base)),
+        next_cursor: hasMore && last ? postCursor(last) : null,
+      });
+    }
+
+    if (method === 'POST') {
+      if (!who) return fail('Authentication required. Send a token in the Authorization header.', 401, 'unauthorized');
+      const input = await readInput(request);
+      const content = input.text('content');
+      const file = input.fields ? input.fields.get('image') : null;
+      const hasImage = file instanceof File && file.size > 0;
+
+      if (content === '' && !hasImage) return fail('Add text or a photo.', 400, 'invalid_request');
+      if ([...content].length > 2000) return fail('Post is too long (max 2000 characters).', 400, 'invalid_request');
+
+      let imagePath = '';
+      if (hasImage) {
+        try {
+          imagePath = await saveUpload(env, file, 'posts');
+        } catch (err) {
+          return fail(err.message, 400, 'invalid_image');
+        }
+      }
+
+      const created = nowIso();
+      const row = await env.DB.prepare(
+        'INSERT INTO posts (user_id, content, image_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?) RETURNING id'
+      )
+        .bind(who.user.id, content, imagePath, created, created)
+        .first();
+
+      const post = await findPost(env, Number(row.id));
+      return reply({ ok: true, post: publicPost({ ...post, liked: false }, base) }, 201);
+    }
+
+    return fail('Method not allowed.', 405, 'method_not_allowed');
+  }
+
+  // /api/v1/posts/<id>...
+  if (parts.length >= 2 && parts[0] === 'posts') {
+    const postId = parsePostId(parts[1]);
+    if (!postId) return fail('Invalid post id.', 400, 'invalid_request');
+    const post = await findPost(env, postId);
+    if (!post) return fail('Post not found.', 404, 'not_found');
+
+    const liked = who
+      ? Boolean(
+          await env.DB.prepare('SELECT 1 AS yes FROM likes WHERE post_id = ? AND user_id = ?')
+            .bind(postId, who.user.id)
+            .first()
+        )
+      : false;
+
+    // GET or DELETE /api/v1/posts/<id>
+    if (parts.length === 2) {
+      if (method === 'GET') return reply({ ok: true, post: publicPost({ ...post, liked }, base) });
+
+      if (method === 'DELETE') {
+        if (!who) return fail('Authentication required. Send a token in the Authorization header.', 401, 'unauthorized');
+        const moderator = who.user.role === 'admin' || who.user.role === 'moderator';
+        if (post.user_id !== who.user.id && !moderator) {
+          return fail('You can only delete your own posts.', 403, 'forbidden');
+        }
+        await env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(postId).run();
+        return reply({ ok: true, deleted: true, id: postId });
+      }
+
+      return fail('Method not allowed.', 405, 'method_not_allowed');
+    }
+
+    // /api/v1/posts/<id>/like
+    if (parts.length === 3 && parts[2] === 'like') {
+      if (!who) return fail('Authentication required. Send a token in the Authorization header.', 401, 'unauthorized');
+      const existing = await env.DB.prepare('SELECT id FROM likes WHERE post_id = ? AND user_id = ?')
+        .bind(postId, who.user.id)
+        .first();
+
+      let isLiked;
+      if (method === 'POST') {
+        if (existing) {
+          isLiked = true;
+        } else {
+          await env.DB.prepare('INSERT INTO likes (post_id, user_id, created_at) VALUES (?, ?, ?)')
+            .bind(postId, who.user.id, nowIso())
+            .run();
+          isLiked = true;
+        }
+      } else if (method === 'DELETE') {
+        if (existing) {
+          await env.DB.prepare('DELETE FROM likes WHERE id = ?').bind(existing.id).run();
+        }
+        isLiked = false;
+      } else {
+        return fail('Method not allowed.', 405, 'method_not_allowed');
+      }
+
+      const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM likes WHERE post_id = ?').bind(postId).first();
+      return reply({ ok: true, liked: isLiked, likes: Number(count.n) });
+    }
+
+    // /api/v1/posts/<id>/comments
+    if (parts.length === 3 && parts[2] === 'comments') {
+      if (method === 'GET') {
+        const { results } = await env.DB.prepare(
+          `SELECT c.id, c.content, c.created_at, u.username, u.display_name, u.avatar_path
+           FROM comments c JOIN users u ON u.id = c.user_id
+           WHERE c.post_id = ? ORDER BY c.created_at ASC`
+        )
+          .bind(postId)
+          .all();
+        return reply({
+          ok: true,
+          comments: (results || []).map((row) => ({
+            id: Number(row.id),
+            content: row.content,
+            created_at: row.created_at,
+            author: {
+              username: row.username,
+              display_name: row.display_name || row.username,
+              avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
+              profile_url: `${base}/profile.php?u=${encodeURIComponent(row.username)}`,
+            },
+          })),
+        });
+      }
+
+      if (method === 'POST') {
+        if (!who) return fail('Authentication required. Send a token in the Authorization header.', 401, 'unauthorized');
+        const input = await readInput(request);
+        const content = input.text('content');
+        if (content === '') return fail('Comment cannot be empty.', 400, 'invalid_request');
+        if ([...content].length > 500) return fail('Comment is too long (max 500 characters).', 400, 'invalid_request');
+
+        const created = nowIso();
+        const row = await env.DB.prepare(
+          'INSERT INTO comments (post_id, user_id, content, created_at) VALUES (?, ?, ?, ?) RETURNING id'
+        )
+          .bind(postId, who.user.id, content, created)
+          .first();
+
+        return reply(
+          {
+            ok: true,
+            comment: {
+              id: Number(row.id),
+              content,
+              created_at: created,
+              author: {
+                username: who.user.username,
+                display_name: who.user.display_name || who.user.username,
+                avatar_url: avatarUrl(who.user),
+                profile_url: `${base}/profile.php?u=${encodeURIComponent(who.user.username)}`,
+              },
+            },
+          },
+          201
+        );
+      }
+
+      return fail('Method not allowed.', 405, 'method_not_allowed');
+    }
+  }
+
+  return fail('Not found.', 404, 'not_found');
+}

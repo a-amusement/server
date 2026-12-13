@@ -1,0 +1,261 @@
+// JSON endpoints, the same paths and replies as the PHP api/ folder.
+
+import { json, jsonError, e, nl2br, timeAgo, avatarUrl, nowIso } from './util.js';
+import { csrfValid, isModerator } from './auth.js';
+import { fetchPostPage, postStats, renderPostCard } from './feed.js';
+import { saveUpload } from './uploads.js';
+
+function requireLoginApi(session) {
+  if (!session.user) {
+    return jsonError('Authentication required.', 401);
+  }
+  return null;
+}
+
+async function readJson(request) {
+  try {
+    const data = await request.json();
+    return data && typeof data === 'object' ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+async function postExists(env, postId) {
+  const row = await env.DB.prepare('SELECT 1 AS yes FROM posts WHERE id = ?').bind(postId).first();
+  return Boolean(row);
+}
+
+async function postsApi(request, env, session) {
+  if (request.method !== 'POST') return jsonError('Method not allowed', 405);
+  const denied = requireLoginApi(session);
+  if (denied) return denied;
+
+  const form = await request.formData();
+  if (!csrfValid(request, session, form)) {
+    return jsonError('Your session expired. Reload the page and try again.', 419);
+  }
+
+  const content = String(form.get('content') || '').trim();
+  const file = form.get('image');
+  const hasImage = file instanceof File && file.size > 0;
+
+  if (content === '' && !hasImage) {
+    return jsonError('Add text or a photo.');
+  }
+  if ([...content].length > 2000) {
+    return jsonError('Post is too long (max 2000 characters).');
+  }
+
+  let imagePath = '';
+  if (hasImage) {
+    try {
+      imagePath = await saveUpload(env, file, 'posts');
+    } catch (err) {
+      return jsonError(err.message);
+    }
+  }
+
+  const created = nowIso();
+  const row = await env.DB.prepare(
+    'INSERT INTO posts (user_id, content, image_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?) RETURNING id'
+  )
+    .bind(session.user.id, content, imagePath, created, created)
+    .first();
+
+  return json({ ok: true, post_id: Number(row.id) });
+}
+
+async function commentsApi(request, env, url, session) {
+  if (request.method === 'POST') {
+    const denied = requireLoginApi(session);
+    if (denied) return denied;
+    const input = await readJson(request);
+    if (!csrfValid(request, session, null)) {
+      return jsonError('Your session expired. Reload the page and try again.', 419);
+    }
+    const content = String(input.content || '').trim();
+    const postId = Number(input.post_id || 0);
+    if (!postId || postId <= 0) return jsonError('Invalid post.');
+    if (content === '') return jsonError('Comment cannot be empty.');
+    if ([...content].length > 500) return jsonError('Comment is too long.');
+    if (!(await postExists(env, postId))) return jsonError('Post not found.', 404);
+
+    const created = nowIso();
+    const row = await env.DB.prepare(
+      'INSERT INTO comments (post_id, user_id, content, created_at) VALUES (?, ?, ?, ?) RETURNING id, created_at'
+    )
+      .bind(postId, session.user.id, content, created)
+      .first();
+    const stats = await postStats(env, postId, Number(session.user.id));
+
+    return json({
+      ok: true,
+      comments: stats.comments,
+      comment: {
+        id: Number(row.id),
+        username: session.user.username,
+        display_name: session.user.display_name,
+        content,
+        avatar_url: avatarUrl(session.user),
+        time_ago: timeAgo(row.created_at),
+      },
+    });
+  }
+
+  const postId = Number(url.searchParams.get('post_id') || 0);
+  if (!postId || postId <= 0) return jsonError('Invalid post.');
+
+  const { results } = await env.DB.prepare(
+    `SELECT c.content, c.created_at, u.username, u.display_name, u.avatar_path
+     FROM comments c
+     JOIN users u ON u.id = c.user_id
+     WHERE c.post_id = ?
+     ORDER BY c.created_at ASC`
+  )
+    .bind(postId)
+    .all();
+
+  return json({
+    ok: true,
+    comments: (results || []).map((row) => ({
+      username: row.username,
+      display_name: row.display_name,
+      content: row.content,
+      avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
+      time_ago: timeAgo(row.created_at),
+    })),
+  });
+}
+
+async function likeApi(request, env, session) {
+  if (request.method !== 'POST') return jsonError('Method not allowed', 405);
+  const denied = requireLoginApi(session);
+  if (denied) return denied;
+  const input = await readJson(request);
+  if (!csrfValid(request, session, null)) {
+    return jsonError('Your session expired. Reload the page and try again.', 419);
+  }
+  const postId = Number(input.post_id || 0);
+  if (!postId || postId <= 0) return jsonError('Invalid post.');
+  if (!(await postExists(env, postId))) return jsonError('Post not found.', 404);
+
+  const existing = await env.DB.prepare('SELECT id FROM likes WHERE post_id = ? AND user_id = ?')
+    .bind(postId, session.user.id)
+    .first();
+
+  let liked;
+  if (existing) {
+    await env.DB.prepare('DELETE FROM likes WHERE id = ?').bind(existing.id).run();
+    liked = false;
+  } else {
+    await env.DB.prepare('INSERT INTO likes (post_id, user_id, created_at) VALUES (?, ?, ?)')
+      .bind(postId, session.user.id, nowIso())
+      .run();
+    liked = true;
+  }
+
+  const stats = await postStats(env, postId, Number(session.user.id));
+  return json({ ok: true, liked, likes: stats.likes });
+}
+
+async function themeApi(request, env, session) {
+  if (request.method !== 'POST') return jsonError('Method not allowed', 405);
+  const denied = requireLoginApi(session);
+  if (denied) return denied;
+  const input = await readJson(request);
+  if (!csrfValid(request, session, null)) {
+    return jsonError('Your session expired. Reload the page and try again.', 419);
+  }
+  const theme = input.theme;
+  if (!['light', 'dark', 'system'].includes(theme)) {
+    return jsonError('Invalid theme.');
+  }
+  await env.DB.prepare('UPDATE users SET theme = ?, updated_at = ? WHERE id = ?')
+    .bind(theme, nowIso(), session.user.id)
+    .run();
+  return json({ ok: true, theme });
+}
+
+async function deletePostApi(request, env, session) {
+  if (request.method !== 'POST') return jsonError('Method not allowed', 405);
+  const denied = requireLoginApi(session);
+  if (denied) return denied;
+  const input = await readJson(request);
+  if (!csrfValid(request, session, null)) {
+    return jsonError('Your session expired. Reload the page and try again.', 419);
+  }
+  const postId = Number(input.post_id || 0);
+  if (!postId || postId <= 0) return jsonError('Invalid post.');
+
+  const post = await env.DB.prepare('SELECT user_id FROM posts WHERE id = ?').bind(postId).first();
+  if (!post) return jsonError('Post not found.', 404);
+
+  // The owner can delete their own post. Moderators and admins can delete any post.
+  if (Number(post.user_id) !== Number(session.user.id) && !isModerator(session.user)) {
+    return jsonError('You can only delete your own posts.', 403);
+  }
+
+  await env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(postId).run();
+  return json({ ok: true });
+}
+
+async function feedApi(request, env, url, session) {
+  // Read only, so guests may call it too.
+  const before = String(url.searchParams.get('before') || '').trim();
+  const username = String(url.searchParams.get('user') || '').trim();
+
+  let beforeCreatedAt = null;
+  let beforeId = null;
+  if (before !== '') {
+    const sep = before.indexOf('|');
+    if (sep > 0) {
+      const time = before.slice(0, sep);
+      const idText = before.slice(sep + 1);
+      if (/^\d+$/.test(idText)) {
+        beforeCreatedAt = time;
+        beforeId = Number(idText);
+      }
+    }
+  }
+
+  let userId = null;
+  if (username !== '') {
+    const found = await env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
+    if (!found) return jsonError('User not found.', 404);
+    userId = Number(found.id);
+  }
+
+  const page = await fetchPostPage(env, {
+    beforeCreatedAt,
+    beforeId,
+    userId,
+    viewerId: session.user ? Number(session.user.id) : null,
+  });
+
+  return json({
+    ok: true,
+    html: page.posts.map((post) => renderPostCard(post, session.user)).join('\n'),
+    has_more: page.hasMore,
+    next_cursor: page.cursor,
+  });
+}
+
+export async function handleApi(request, env, url, session) {
+  switch (url.pathname) {
+    case '/api/posts.php':
+      return postsApi(request, env, session);
+    case '/api/comments.php':
+      return commentsApi(request, env, url, session);
+    case '/api/like.php':
+      return likeApi(request, env, session);
+    case '/api/theme.php':
+      return themeApi(request, env, session);
+    case '/api/delete-post.php':
+      return deletePostApi(request, env, session);
+    case '/api/feed.php':
+      return feedApi(request, env, url, session);
+    default:
+      return jsonError('Not found', 404);
+  }
+}

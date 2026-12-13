@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.wrangler/
+
+# The old account data holds real emails and password hashes, so it stays out of git.
+# Put your own src/seed.json in place before a build that imports data.
+src/seed.json
+import/

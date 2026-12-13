@@ -1,0 +1,23 @@
+{
+  "name": "a-amusement",
+  "main": "dist/worker.js",
+  "compatibility_date": "2025-01-01",
+  // Local dev and the test run start with an empty database on purpose.
+  // A deploy has no such variable, so it imports the old data once.
+  "vars": {
+    "SEED_IMPORT": "off"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "a-amusement",
+      "database_id": "a-amusement"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "FILES",
+      "bucket_name": "a-amusement-files"
+    }
+  ]
+}

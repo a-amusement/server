@@ -1,5 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-hidden="true">
-  <circle cx="32" cy="32" r="32" fill="var(--surface-2)"/>
-  <circle cx="32" cy="26" r="10" fill="var(--muted)"/>
-  <ellipse cx="32" cy="50" rx="18" ry="12" fill="var(--muted)"/>
+  <!-- An img cannot read the page CSS variables, so the colours are written here. -->
+  <style>
+    .bg { fill: #eef1f8; }
+    .fg { fill: #6b7280; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #1c2230; }
+      .fg { fill: #9ca3af; }
+    }
+  </style>
+  <circle class="bg" cx="32" cy="32" r="32"/>
+  <circle class="fg" cx="32" cy="26" r="10"/>
+  <ellipse class="fg" cx="32" cy="50" rx="18" ry="12"/>
 </svg>
