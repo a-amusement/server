@@ -21,6 +21,21 @@ The tables are created on the first request, so a new database needs no setup st
 Then open <http://127.0.0.1:8787>. The dev server uses a local D1 database and a local
 R2 bucket in `.wrangler/state`.
 
+### A fresh clone has no data file
+
+A fresh clone has no `src/seed.json` file and no `import/` folder. The build reads
+`src/seed.json`, so the build stops without it. To build and run the site:
+
+1. Run `npm install`.
+2. Make `src/seed.json` with empty lists:
+   `{"marker":"empty","users":[],"posts":[],"likes":[]}`
+3. Run `npm run dev`.
+
+To load the old accounts and posts, put the PostgreSQL dumps in `import/` and run
+`node import/build-seed.mjs`. That writes `src/seed.json`. Both items hold real email
+addresses and password hashes, so they stay out of git on purpose. Set `SEED_IMPORT=off`
+to skip the import.
+
 ## Tests
 
     node test/e2e.mjs      # pages, posts, uploads, likes, comments, theme, settings, paging
