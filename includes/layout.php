@@ -74,7 +74,7 @@ function render_post_card(array $post, ?array $viewer): void
 <article class="post-card" data-post-id="<?= (int) $post['id'] ?>">
     <header class="post-header">
         <a href="/profile.php?u=<?= e($post['username']) ?>" class="post-author">
-            <img src="<?= e(avatar_url(['avatar_path' => $post['avatar_path'] ?? ''])) ?>" alt="" class="avatar">
+            <?= avatar_html(['avatar_path' => $post['avatar_path'] ?? '']) ?>
             <span class="author-meta">
                 <strong><?= e($name) ?></strong>
                 <span class="handle">@<?= e($post['username']) ?></span>

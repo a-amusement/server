@@ -35,7 +35,7 @@ app_header($viewer);
     <section class="feed-column">
         <div class="profile-card">
             <div class="profile-hero">
-                <img src="<?= e(avatar_url($profile)) ?>" alt="" class="avatar">
+                <?= avatar_html($profile) ?>
                 <div>
                     <h1><?= e($profile['display_name'] ?: $profile['username']) ?></h1>
                     <p class="muted">@<?= e($profile['username']) ?></p>
