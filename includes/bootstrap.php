@@ -225,6 +225,26 @@ function avatar_url(?array $user): string
     return '/' . ltrim($user['avatar_path'], '/');
 }
 
+/** The default picture, drawn inline so it reads the theme colours of the page. */
+function default_avatar_html(string $class = 'avatar'): string
+{
+    return '<svg class="' . e($class) . '" viewBox="0 0 64 64" aria-hidden="true" focusable="false">'
+        . '<circle cx="32" cy="32" r="32" fill="var(--surface-2)"/>'
+        . '<circle cx="32" cy="26" r="10" fill="var(--muted)"/>'
+        . '<ellipse cx="32" cy="50" rx="18" ry="12" fill="var(--muted)"/>'
+        . '</svg>';
+}
+
+/** Avatar markup: the uploaded picture, or the theme-aware default. */
+function avatar_html(?array $user, string $class = 'avatar'): string
+{
+    $path = trim((string) ($user['avatar_path'] ?? ''));
+    if ($path === '') {
+        return default_avatar_html($class);
+    }
+    return '<img src="' . e('/' . ltrim($path, '/')) . '" alt="" class="' . e($class) . '">';
+}
+
 function post_image_url(?string $path): ?string
 {
     if (!$path) {
