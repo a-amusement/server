@@ -122,7 +122,48 @@ export function settingsPage(
   );
 }
 
-export function adminPage(user, csrf, { users = [], recentPosts = [], message = '', error = '' } = {}) {
+function cardFormMarkup(card, csrf, action, submitLabel, cardId = 0) {
+  return `<form method="post" class="admin-card-form">
+                                    ${csrfField(csrf)}
+                                    <input type="hidden" name="action" value="${e(action)}">
+                                    ${
+                                      cardId
+                                        ? `<input type="hidden" name="card_id" value="${Number(cardId)}">`
+                                        : ''
+                                    }
+                                    <div class="admin-card-form-row">
+                                        <label>
+                                            Icon
+                                            <input type="text" name="icon" maxlength="8" value="${e(card.icon)}" placeholder="📷">
+                                        </label>
+                                        <label>
+                                            Order
+                                            <input type="number" name="sort_order" min="0" max="9999" step="1" value="${e(card.sort_order)}">
+                                        </label>
+                                    </div>
+                                    <label>
+                                        Title
+                                        <input type="text" name="title" maxlength="80" required value="${e(card.title)}">
+                                    </label>
+                                    <label>
+                                        Text
+                                        <textarea name="body" rows="3" maxlength="300">${e(card.body)}</textarea>
+                                    </label>
+                                    <label class="admin-card-check">
+                                        <input type="checkbox" name="visible" value="1"${card.visible ? ' checked' : ''}>
+                                        Show this card on the landing page
+                                    </label>
+                                    <div class="admin-card-form-actions">
+                                        <button type="submit" class="btn btn-primary btn-sm">${e(submitLabel)}</button>
+                                    </div>
+                                </form>`;
+}
+
+export function adminPage(
+  user,
+  csrf,
+  { users = [], recentPosts = [], cards = [], cardDraft = null, message = '', error = '' } = {}
+) {
   const rows = users
     .map((row) => {
       const options = ['user', 'moderator', 'admin']
@@ -170,6 +211,41 @@ export function adminPage(user, csrf, { users = [], recentPosts = [], message = 
     )
     .join('\n            ');
 
+  const cardRows = cards
+    .map((card) => {
+      const editing = Boolean(cardDraft && Number(cardDraft.id) === Number(card.id));
+      const draft = editing ? { ...card, ...cardDraft } : card;
+      const order = Number(draft.sort_order);
+      const status = draft.visible ? 'Shown' : 'Hidden';
+      return `<div class="admin-card-row" data-card-id="${Number(card.id)}">
+                <div class="admin-card-head">
+                    <span class="admin-card-icon" aria-hidden="true">${e(draft.icon || '▫')}</span>
+                    <div class="admin-card-meta">
+                        <strong>${e(draft.title)}</strong>
+                        <span class="muted">Order ${Number.isFinite(order) ? order : 0} · ${status}</span>
+                    </div>
+                </div>
+                <div class="admin-card-actions">
+                    <details class="admin-card-edit"${editing ? ' open' : ''}>
+                        <summary class="btn btn-ghost btn-sm">Edit</summary>
+                        ${cardFormMarkup(draft, csrf, 'save_card', 'Save card', card.id)}
+                    </details>
+                    <form method="post" class="inline-form" onsubmit="return confirm('Delete this card?');">
+                        ${csrfField(csrf)}
+                        <input type="hidden" name="action" value="delete_card">
+                        <input type="hidden" name="card_id" value="${Number(card.id)}">
+                        <button type="submit" class="btn btn-ghost btn-sm">Delete</button>
+                    </form>
+                </div>
+            </div>`;
+    })
+    .join('\n            ');
+
+  const addingCard = Boolean(cardDraft && Number(cardDraft.id) === 0);
+  const addCard = addingCard
+    ? { icon: '', title: '', body: '', sort_order: '100', visible: true, ...cardDraft }
+    : { icon: '', title: '', body: '', sort_order: '100', visible: true };
+
   return (
     pageStart({ title: 'Admin', bodyClass: 'app', user, csrf }) +
     appHeader(user) +
@@ -179,7 +255,7 @@ export function adminPage(user, csrf, { users = [], recentPosts = [], message = 
     <section class="feed-column">
         <div class="profile-card">
             <h1>Administration</h1>
-            <p class="muted">Manage roles and moderate content.</p>
+            <p class="muted">Manage roles, landing cards and recent posts.</p>
             ${message ? `<div class="alert alert-success">${e(message)}</div>` : ''}
             ${error ? `<div class="alert alert-error">${e(error)}</div>` : ''}
         </div>
@@ -201,6 +277,16 @@ export function adminPage(user, csrf, { users = [], recentPosts = [], message = 
                     </tbody>
                 </table>
             </div>
+        </div>
+
+        <div class="profile-card" id="cards">
+            <h2>Cards</h2>
+            <p class="muted">These cards show in the "What you can do" grid on the landing page. A lower order number comes first. Hidden cards stay off the page.</p>
+            ${cards.length ? cardRows : '<p class="muted">No cards yet.</p>'}
+            <details class="admin-card-edit admin-card-add"${addingCard ? ' open' : ''}>
+                <summary class="btn btn-ghost btn-sm">Add a card</summary>
+                ${cardFormMarkup(addCard, csrf, 'add_card', 'Add card')}
+            </details>
         </div>
 
         <div class="profile-card">

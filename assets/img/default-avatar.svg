@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-hidden="true">
   <!-- An img cannot read the page CSS variables, so the colours are written here. -->
   <style>
-    .bg { fill: #eef1f8; }
-    .fg { fill: #6b7280; }
+    .bg { fill: #eff3f4; }
+    .fg { fill: #536471; }
     @media (prefers-color-scheme: dark) {
-      .bg { fill: #1c2230; }
-      .fg { fill: #9ca3af; }
+      .bg { fill: #333639; }
+      .fg { fill: #71767b; }
     }
   </style>
   <circle class="bg" cx="32" cy="32" r="32"/>

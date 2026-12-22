@@ -5,6 +5,8 @@
 import { nowIso, avatarUrl, postImageUrl } from './util.js';
 import { fetchPosts, postCursor } from './feed.js';
 import { saveUpload } from './uploads.js';
+import { cleanQuery, queryLength, searchUsers, searchPostPage } from './search.js';
+import { getTrends, TREND_WINDOW_DAYS } from './trends.js';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -296,6 +298,69 @@ async function routeApiV1(request, env, url, who) {
       .bind(user.id)
       .first();
     return reply({ ok: true, user: publicUser(user, base, { posts: Number(posts.n) }) });
+  }
+
+  // GET /api/v1/search
+  if (parts.length === 1 && parts[0] === 'search') {
+    if (method !== 'GET') return fail('Method not allowed.', 405, 'method_not_allowed');
+    const rawQuery = url.searchParams.get('q') || '';
+    const query = cleanQuery(rawQuery);
+    if (query === '') return fail('Add a search query in q.', 400, 'invalid_request');
+    if (queryLength(rawQuery) > 100) {
+      return fail('Search query is too long (max 100 characters).', 400, 'invalid_request');
+    }
+    const typeRaw = String(url.searchParams.get('type') || 'all').trim().toLowerCase();
+    const types = { all: 'all', users: 'users', people: 'users', posts: 'posts', media: 'media' };
+    const type = types[typeRaw || 'all'];
+    if (!type) return fail('Type must be all, users, posts or media.', 400, 'invalid_request');
+
+    const limitRaw = Number(url.searchParams.get('limit') || 20);
+    const limit = Math.max(1, Math.min(100, Number.isFinite(limitRaw) ? Math.trunc(limitRaw) : 20));
+    const cursor = decodeCursor(url.searchParams.get('cursor'));
+
+    let users = [];
+    if (type === 'all' || type === 'users') {
+      users = await searchUsers(env, query, limit);
+    }
+
+    let posts = [];
+    let nextCursor = null;
+    if (type !== 'users') {
+      const page = await searchPostPage(env, {
+        query,
+        limit,
+        beforeCreatedAt: cursor.beforeCreatedAt,
+        beforeId: cursor.beforeId,
+        viewerId: who ? who.user.id : null,
+        mediaOnly: type === 'media',
+      });
+      posts = page.posts;
+      nextCursor = page.hasMore ? page.cursor : null;
+    }
+
+    return reply({
+      ok: true,
+      query,
+      users: users.map((user) => publicUser(user, base)),
+      posts: posts.map((post) => publicPost(post, base)),
+      next_cursor: nextCursor,
+    });
+  }
+
+  // GET /api/v1/trends
+  if (parts.length === 1 && parts[0] === 'trends') {
+    if (method !== 'GET') return fail('Method not allowed.', 405, 'method_not_allowed');
+    const limitRaw = Number(url.searchParams.get('limit') || 10);
+    const limit = Math.max(1, Math.min(50, Number.isFinite(limitRaw) ? Math.trunc(limitRaw) : 10));
+    const trends = await getTrends(env, { limit });
+    return reply({
+      ok: true,
+      window_days: TREND_WINDOW_DAYS,
+      trends: trends.map((trend) => ({
+        ...trend,
+        url: `${base}/search?q=${encodeURIComponent(trend.query)}`,
+      })),
+    });
   }
 
   // /api/v1/posts

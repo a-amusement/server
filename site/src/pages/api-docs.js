@@ -15,6 +15,8 @@ export function apiDocsPage(user, csrf, origin) {
     ['GET', '/api/v1', 'Describe the API.'],
     ['GET', '/api/v1/me', 'Your account. Needs a token.'],
     ['GET', '/api/v1/users/{username}', 'One profile and its post count.'],
+    ['GET', '/api/v1/search', 'Search people and posts. Query: q, type, limit, cursor.'],
+    ['GET', '/api/v1/trends', 'Trending hashtags and topics from the last 7 days. Query: limit.'],
     ['GET', '/api/v1/posts', 'Newest posts. Query: username, limit, cursor.'],
     ['POST', '/api/v1/posts', 'Create a post. Needs a token.'],
     ['GET', '/api/v1/posts/{id}', 'One post.'],
@@ -47,7 +49,7 @@ export function apiDocsPage(user, csrf, origin) {
 
         <div class="profile-card">
             <h2>Tokens</h2>
-            <p>Reading the feed and comments needs no token. Writing needs a personal token.</p>
+            <p>Reading the feed, comments and search needs no token. Writing needs a personal token.</p>
             <ol>
                 <li>Open <a href="/settings.php">Settings</a> and make a token.</li>
                 <li>Copy it. The site shows it one time only.</li>
@@ -119,6 +121,75 @@ export function apiDocsPage(user, csrf, origin) {
             <p>Paging: pass <code>next_cursor</code> back as <code>cursor</code>. It is <code>null</code> on the last page.</p>
             <p>Filters: <code>username</code> gives one person's posts. <code>limit</code> is 1 to 100 (default 20).</p>
             ${code(`curl "${base}/api/v1/posts?username=luma&limit=20&cursor=2026-11-13T20:00:00.000Z|674"`)}
+        </div>
+
+        <div class="profile-card">
+            <h2>Search</h2>
+            <p>Find people and posts. Reading needs no token.</p>
+            ${code(`curl "${base}/api/v1/search?q=hello&type=all&limit=20"`)}
+            <p>Answer:</p>
+            ${code(`{
+  "ok": true,
+  "query": "hello",
+  "users": [
+    {
+      "username": "alice",
+      "display_name": "Alice",
+      "bio": "",
+      "avatar_url": "/assets/img/default-avatar.svg",
+      "role": "user",
+      "created_at": "2026-12-13T11:58:51.293Z",
+      "profile_url": "${base}/profile.php?u=alice"
+    }
+  ],
+  "posts": [
+    {
+      "id": 682,
+      "content": "hello from my script",
+      "image_url": null,
+      "created_at": "2026-12-13T11:58:51.293Z",
+      "url": "${base}/post.php?id=682",
+      "author": {
+        "username": "alice",
+        "display_name": "Alice",
+        "avatar_url": "/assets/img/default-avatar.svg",
+        "profile_url": "${base}/profile.php?u=alice"
+      },
+      "likes": 0,
+      "comments": 0,
+      "liked": false
+    }
+  ],
+  "next_cursor": null
+}`)}
+            <p><code>q</code> is required and holds up to 100 characters. Search is not case sensitive. Marks like <code>%</code> and <code>_</code> are plain text.</p>
+            <p><code>type</code> is <code>all</code> (default), <code>users</code>, <code>posts</code> or <code>media</code> (posts with a photo). <code>users</code> returns people only. <code>limit</code> is 1 to 100 (default 20).</p>
+            <p>Posts use <code>cursor</code> and <code>next_cursor</code> the same way as <code>/api/v1/posts</code>. Pass <code>next_cursor</code> back as <code>cursor</code> to get older matches.</p>
+        </div>
+
+        <div class="profile-card">
+            <h2>Trends</h2>
+            <p>See what people talk about now. Reading needs no token.</p>
+            ${code(`curl "${base}/api/v1/trends?limit=10"`)}
+            <p>Answer:</p>
+            ${code(`{
+  "ok": true,
+  "window_days": 7,
+  "trends": [
+    {
+      "label": "Electric buses",
+      "query": "electric buses",
+      "kind": "topic",
+      "posts": 2,
+      "likes": 1,
+      "comments": 0,
+      "url": "${base}/search?q=electric%20buses",
+      "last_used_at": "2026-12-16T20:41:45.448Z"
+    }
+  ]
+}`)}
+            <p>A trend is a hashtag, a word or a short phrase from posts in the last 7 days. Hashtags need one post. Words and phrases need at least 2 posts. More posts, likes and comments move a trend up. A phrase hides its single words.</p>
+            <p><code>limit</code> is 1 to 50 (default 10). <code>url</code> opens the search page for the trend. Hashtags in posts on the site link to the same search.</p>
         </div>
 
         <div class="profile-card">

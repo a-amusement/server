@@ -2,8 +2,9 @@
 
 import { pageStart, pageEnd, heroSvg, landingCss, themeToggle } from '../layout.js';
 import { e } from '../util.js';
+import { defaultCards } from '../cards.js';
 
-export function landingPage(user, csrf) {
+export function landingPage(user, csrf, cards = null) {
   const actions = user
     ? `<a href="/home" class="btn btn-primary">Open your feed</a>
       <a href="/profile.php?u=${e(user.username)}" class="btn btn-ghost">Your profile</a>`
@@ -15,12 +16,31 @@ export function landingPage(user, csrf) {
     : `<a href="/register.php" class="btn btn-primary">Create your account</a>
       <a href="/login.php" class="btn btn-ghost">Already have one? Log in</a>`;
 
-  const head = `<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
-<style>
+  const head = `<style>
 ${landingCss}
 </style>`;
+
+  const featureCards = cards === null ? defaultCards() : cards;
+  const features = featureCards.length
+    ? `<!-- FEATURES -->
+<section>
+  <p class="section-label">What you can do</p>
+  <h2 class="section-title">The features this site has today</h2>
+  <p class="section-desc">No hidden extras. This is the whole list.</p>
+
+  <div class="feature-grid">
+${featureCards
+  .map(
+    (card) => `    <div class="feature-card">
+      ${card.icon ? `<div class="feature-icon" aria-hidden="true">${e(card.icon)}</div>` : ''}
+      <h3>${e(card.title)}</h3>
+      ${card.body ? `<p>${e(card.body)}</p>` : ''}
+    </div>`
+  )
+  .join('\n')}
+  </div>
+</section>`
+    : '';
 
   return (
     pageStart({ title: 'a social space for everyone', bodyClass: 'landing-page', user, head, csrf }) +
@@ -55,45 +75,7 @@ ${landingCss}
   </div>
 </header>
 
-<!-- FEATURES -->
-<section>
-  <p class="section-label">What you can do</p>
-  <h2 class="section-title">The features this site has today</h2>
-  <p class="section-desc">No hidden extras. This is the whole list.</p>
-
-  <div class="feature-grid">
-    <div class="feature-card">
-      <div class="feature-icon">📷</div>
-      <h3>Text and photo posts</h3>
-      <p>Write up to 2000 characters. Add a JPEG, PNG, GIF or WebP photo up to 5 MB. A photo on its own is fine too.</p>
-    </div>
-    <div class="feature-card">
-      <div class="feature-icon">💬</div>
-      <h3>Comments</h3>
-      <p>Reply under a post with up to 500 characters. Comments show in the order they were written.</p>
-    </div>
-    <div class="feature-card">
-      <div class="feature-icon">♥</div>
-      <h3>Likes</h3>
-      <p>One like per person per post. Tap again to take it back. Each post shows its like count.</p>
-    </div>
-    <div class="feature-card">
-      <div class="feature-icon">👤</div>
-      <h3>Your profile</h3>
-      <p>Set a display name, a short bio and an avatar. Your profile page lists your posts.</p>
-    </div>
-    <div class="feature-card">
-      <div class="feature-icon">🌗</div>
-      <h3>Light and dark</h3>
-      <p>Pick light, dark or your system setting. The site keeps your choice on your account.</p>
-    </div>
-    <div class="feature-card">
-      <div class="feature-icon">🛡️</div>
-      <h3>Moderators</h3>
-      <p>Admins and moderators can delete a post. The feed shows new posts first, with no ranking.</p>
-    </div>
-  </div>
-</section>
+${features}
 
 <!-- CTA -->
 <section>

@@ -3,8 +3,9 @@
 import { pageStart, pageEnd, appHeader } from '../layout.js';
 import { e, nl2br, avatarHtml } from '../util.js';
 import { renderPostCard } from '../feed.js';
+import { renderTrendsCard } from '../trends.js';
 
-export function profilePage(viewer, csrf, profile, page) {
+export function profilePage(viewer, csrf, profile, page, trends = []) {
   const name = profile.display_name || profile.username;
   const isOwn = viewer && Number(viewer.id) === Number(profile.id);
   const cards = page.posts.map((post) => renderPostCard(post, viewer)).join('\n');
@@ -21,26 +22,29 @@ export function profilePage(viewer, csrf, profile, page) {
 <main class="page-shell">
     <aside class="sidebar sidebar-left"></aside>
     <section class="feed-column">
-        <div class="profile-card">
-            <div class="profile-hero">
-                ${avatarHtml(profile)}
-                <div>
-                    <h1>${e(name)}</h1>
-                    <p class="muted">@${e(profile.username)}</p>
-                    ${profile.role !== 'user' ? `<span class="role-badge ${e(profile.role)}">${e(profile.role)}</span>` : ''}
-                </div>
+        <div class="profile-card profile-header-card">
+            <div class="profile-banner" aria-hidden="true"></div>
+            <div class="profile-top">
+                <div class="profile-avatar">${avatarHtml(profile)}</div>
+                ${isOwn ? '<a href="/settings.php" class="btn btn-ghost btn-sm">Edit profile</a>' : ''}
             </div>
-            ${profile.bio ? `<p>${nl2br(profile.bio)}</p>` : ''}
-            ${isOwn ? '<p><a href="/settings.php" class="btn btn-ghost btn-sm">Edit profile</a></p>' : ''}
+            <div class="profile-identity">
+                <h1>${e(name)}</h1>
+                <p class="muted">@${e(profile.username)}</p>
+                ${profile.role !== 'user' ? `<span class="role-badge ${e(profile.role)}">${e(profile.role)}</span>` : ''}
+            </div>
+            ${profile.bio ? `<p class="profile-bio">${nl2br(profile.bio)}</p>` : ''}
         </div>
 
-        ${page.posts.length ? '' : '<div class="sidebar-card"><p class="muted">No posts yet.</p></div>'}
+        ${page.posts.length ? '' : '<div class="empty-state"><p class="muted">No posts yet.</p></div>'}
 
         ${cards}
 
         ${loadMore}
     </section>
-    <aside class="sidebar sidebar-right"></aside>
+    <aside class="sidebar sidebar-right">
+        ${trends.length ? renderTrendsCard(trends) : ''}
+    </aside>
 </main>
 ` +
     pageEnd()
@@ -51,7 +55,7 @@ export function notFoundPage(viewer, csrf) {
   return (
     pageStart({ title: 'Not found', bodyClass: 'app', user: viewer, csrf }) +
     appHeader(viewer) +
-    '<main class="page-shell"><div class="auth-card"><h1>User not found</h1></div></main>' +
+    '<main class="auth-page"><div class="auth-card"><h1>User not found</h1><p class="muted">Check the username and try again.</p></div></main>' +
     pageEnd()
   );
 }

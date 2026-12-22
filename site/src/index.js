@@ -37,6 +37,11 @@ import { loginPage, registerPage } from './pages/auth-pages.js';
 import { settingsPage, adminPage } from './pages/settings-admin.js';
 import { linkPage } from './pages/link-page.js';
 import { apiDocsPage } from './pages/api-docs.js';
+import { searchPage } from './pages/search.js';
+import { cleanQuery, searchUsers, searchPostPage } from './search.js';
+import { trendsPage } from './pages/trends.js';
+import { getTrends } from './trends.js';
+import { listCards, defaultCards, cleanCardInput, rawCard } from './cards.js';
 
 function withCookie(session, response) {
   if (!session.setCookie) return response;
@@ -196,7 +201,14 @@ async function handlePage(request, env, url, session) {
   }
 
   if (path === '/' || path === '/index.php') {
-    return new Response(landingPage(session.user, token), {
+    let cards;
+    try {
+      cards = await listCards(env, { visibleOnly: true });
+    } catch (err) {
+      console.error('cards failed', err);
+      cards = defaultCards();
+    }
+    return new Response(landingPage(session.user, token, cards), {
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -213,6 +225,55 @@ async function handlePage(request, env, url, session) {
     });
   }
 
+  if (path === '/trends' || path === '/trends.php') {
+    let trends = [];
+    try {
+      trends = await getTrends(env, { limit: 30 });
+    } catch (err) {
+      console.error('trends failed', err);
+    }
+    return new Response(trendsPage(session.user, token, trends), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+
+  if (path === '/search' || path === '/search.php') {
+    const query = cleanQuery(url.searchParams.get('q') || '');
+    const tabRaw = String(url.searchParams.get('tab') || 'top').trim().toLowerCase();
+    const tab = ['top', 'latest', 'people', 'media'].includes(tabRaw) ? tabRaw : 'top';
+    let users = [];
+    let posts = [];
+    let error = '';
+    if (query !== '') {
+      try {
+        if (tab === 'top' || tab === 'people') {
+          users = await searchUsers(env, query, tab === 'top' ? 3 : 20);
+        }
+        if (tab !== 'people') {
+          const page = await searchPostPage(env, {
+            query,
+            limit: tab === 'top' ? 20 : 30,
+            viewerId: session.user ? Number(session.user.id) : null,
+            mediaOnly: tab === 'media',
+          });
+          posts = page.posts;
+        }
+      } catch (err) {
+        console.error('search failed', err);
+        error = 'Could not search right now. Please try again shortly.';
+      }
+    }
+    let trends = [];
+    try {
+      trends = await getTrends(env, { limit: 20 });
+    } catch (err) {
+      console.error('trends failed', err);
+    }
+    return new Response(searchPage(session.user, token, { query, tab, users, posts, error, trends }), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+
   if (path === '/home') {
     if (!session.user) return redirect('/login.php');
     let page = { posts: [], hasMore: false, cursor: '' };
@@ -223,7 +284,13 @@ async function handlePage(request, env, url, session) {
       console.error('feed failed', err);
       feedError = 'Could not load the feed. Please try again shortly.';
     }
-    return new Response(homePage(session.user, token, page, feedError), {
+    let trends = [];
+    try {
+      trends = await getTrends(env, { limit: 10 });
+    } catch (err) {
+      console.error('trends failed', err);
+    }
+    return new Response(homePage(session.user, token, page, feedError, trends), {
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -246,7 +313,13 @@ async function handlePage(request, env, url, session) {
       userId: Number(profile.id),
       viewerId: session.user ? Number(session.user.id) : null,
     });
-    return new Response(profilePage(session.user, token, profile, page), {
+    let trends = [];
+    try {
+      trends = await getTrends(env, { limit: 10 });
+    } catch (err) {
+      console.error('trends failed', err);
+    }
+    return new Response(profilePage(session.user, token, profile, page, trends), {
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -432,13 +505,67 @@ async function handlePage(request, env, url, session) {
     }
     let message = '';
     let error = '';
+    let cardDraft = null;
     if (isPost) {
       const form = await request.formData();
       if (!csrfValid(request, session, form)) {
         error = 'Your session expired. Reload the page and try again.';
       } else {
         const action = String(form.get('action') || '');
-        if (action === 'set_role') {
+        if (action === 'add_card') {
+          const parsed = cleanCardInput(form);
+          if (parsed.error) {
+            error = parsed.error;
+            cardDraft = { id: 0, ...rawCard(form) };
+          } else {
+            const created = nowIso();
+            await env.DB.prepare(
+              'INSERT INTO cards (icon, title, body, sort_order, visible, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+            )
+              .bind(
+                parsed.card.icon,
+                parsed.card.title,
+                parsed.card.body,
+                parsed.card.sort_order,
+                parsed.card.visible ? 1 : 0,
+                created,
+                created
+              )
+              .run();
+            message = 'Card added.';
+          }
+        } else if (action === 'save_card') {
+          const cardId = Number(form.get('card_id') || 0);
+          const existing = await env.DB.prepare('SELECT id FROM cards WHERE id = ?').bind(cardId).first();
+          const parsed = cleanCardInput(form);
+          if (!cardId || !existing) {
+            error = 'Card not found.';
+          } else if (parsed.error) {
+            error = parsed.error;
+            cardDraft = { id: cardId, ...rawCard(form) };
+          } else {
+            await env.DB.prepare(
+              'UPDATE cards SET icon = ?, title = ?, body = ?, sort_order = ?, visible = ?, updated_at = ? WHERE id = ?'
+            )
+              .bind(
+                parsed.card.icon,
+                parsed.card.title,
+                parsed.card.body,
+                parsed.card.sort_order,
+                parsed.card.visible ? 1 : 0,
+                nowIso(),
+                cardId
+              )
+              .run();
+            message = 'Card saved.';
+          }
+        } else if (action === 'delete_card') {
+          const cardId = Number(form.get('card_id') || 0);
+          if (cardId > 0) {
+            await env.DB.prepare('DELETE FROM cards WHERE id = ?').bind(cardId).run();
+            message = 'Card deleted.';
+          }
+        } else if (action === 'set_role') {
           const targetId = Number(form.get('user_id') || 0);
           const role = String(form.get('role') || 'user');
           if (!['user', 'moderator', 'admin'].includes(role)) {
@@ -468,10 +595,18 @@ async function handlePage(request, env, url, session) {
        FROM posts p JOIN users u ON u.id = p.user_id
        ORDER BY p.created_at DESC, p.id DESC LIMIT 20`
     ).all();
+    let cards = [];
+    try {
+      cards = await listCards(env);
+    } catch (err) {
+      console.error('cards failed', err);
+    }
     return new Response(
       adminPage(session.user, token, {
         users: users.results || [],
         recentPosts: recentPosts.results || [],
+        cards,
+        cardDraft,
         message,
         error,
       }),

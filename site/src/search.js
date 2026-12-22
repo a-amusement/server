@@ -1,0 +1,129 @@
+// Search queries shared by the search page and the public API.
+
+const MAX_QUERY_LENGTH = 100;
+
+/** Collapse spaces and cap the length. */
+export function cleanQuery(raw) {
+  const text = String(raw || '').replace(/\s+/g, ' ').trim();
+  return [...text].slice(0, MAX_QUERY_LENGTH).join('');
+}
+
+/** The length of the query before it is capped, for API validation. */
+export function queryLength(raw) {
+  return [...String(raw || '').replace(/\s+/g, ' ').trim()].length;
+}
+
+/** Escape LIKE wildcards. Queries use ! as the escape character. */
+export function escapeLike(value) {
+  return String(value).replace(/!/g, '!!').replace(/%/g, '!%').replace(/_/g, '!_');
+}
+
+export async function searchUsers(env, query, limit = 20) {
+  const size = Math.max(1, Math.min(100, Math.trunc(Number(limit)) || 20));
+  const pattern = `%${escapeLike(query)}%`;
+  const prefix = `${escapeLike(query)}%`;
+  const { results } = await env.DB.prepare(
+    `SELECT id, username, display_name, bio, avatar_path, role, created_at
+     FROM users
+     WHERE lower(username) LIKE lower(?) ESCAPE '!'
+        OR lower(display_name) LIKE lower(?) ESCAPE '!'
+        OR lower(bio) LIKE lower(?) ESCAPE '!'
+     ORDER BY CASE
+       WHEN lower(username) = lower(?) THEN 0
+       WHEN lower(username) LIKE lower(?) ESCAPE '!' THEN 1
+       WHEN lower(display_name) = lower(?) THEN 2
+       WHEN lower(display_name) LIKE lower(?) ESCAPE '!' THEN 3
+       ELSE 4
+     END, username ASC
+     LIMIT ?`
+  )
+    .bind(pattern, pattern, pattern, query, prefix, query, prefix, size)
+    .all();
+
+  return (results || []).map((row) => ({
+    id: Number(row.id),
+    username: row.username,
+    display_name: row.display_name,
+    bio: row.bio,
+    avatar_path: row.avatar_path,
+    role: row.role,
+    created_at: row.created_at,
+  }));
+}
+
+export async function searchPosts(
+  env,
+  { query, limit = 30, beforeCreatedAt = null, beforeId = null, viewerId = null, mediaOnly = false } = {}
+) {
+  const size = Math.max(1, Math.min(100, Math.trunc(Number(limit)) || 30));
+  const pattern = `%${escapeLike(query)}%`;
+  const params = [];
+
+  let viewerColumn = ', 0 AS liked';
+  if (viewerId) {
+    viewerColumn = `,
+      (SELECT COUNT(*) FROM likes lv WHERE lv.post_id = p.id AND lv.user_id = ?) AS liked`;
+    params.push(viewerId);
+  }
+
+  const where = [
+    `(lower(p.content) LIKE lower(?) ESCAPE '!'
+      OR lower(u.username) LIKE lower(?) ESCAPE '!'
+      OR lower(u.display_name) LIKE lower(?) ESCAPE '!')`,
+  ];
+  params.push(pattern, pattern, pattern);
+
+  if (mediaOnly) {
+    where.push("p.image_path <> ''");
+  }
+  if (beforeCreatedAt !== null && beforeId !== null) {
+    where.push('(p.created_at < ? OR (p.created_at = ? AND p.id < ?))');
+    params.push(beforeCreatedAt, beforeCreatedAt, beforeId);
+  }
+
+  const sql = `
+    SELECT p.id, p.user_id, p.content, p.image_path, p.created_at, p.updated_at,
+           u.username, u.display_name, u.avatar_path, u.role,
+           (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes,
+           (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments
+           ${viewerColumn}
+    FROM posts p
+    JOIN users u ON u.id = p.user_id
+    WHERE ${where.join(' AND ')}
+    ORDER BY p.created_at DESC, p.id DESC LIMIT ${size}`;
+
+  const { results } = await env.DB.prepare(sql)
+    .bind(...params)
+    .all();
+
+  return (results || []).map((post) => ({
+    ...post,
+    id: Number(post.id),
+    user_id: Number(post.user_id),
+    likes: Number(post.likes),
+    comments: Number(post.comments),
+    liked: Boolean(Number(post.liked)),
+  }));
+}
+
+export async function searchPostPage(
+  env,
+  { query, limit = 30, beforeCreatedAt = null, beforeId = null, viewerId = null, mediaOnly = false } = {}
+) {
+  const posts = await searchPosts(env, {
+    query,
+    limit: limit + 1,
+    beforeCreatedAt,
+    beforeId,
+    viewerId,
+    mediaOnly,
+  });
+  const hasMore = posts.length > limit;
+  if (hasMore) posts.pop();
+  const last = posts.length ? posts[posts.length - 1] : null;
+  return {
+    posts,
+    hasMore,
+    cursor: last ? `${last.created_at}|${last.id}` : '',
+  };
+}

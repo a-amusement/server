@@ -11,7 +11,7 @@ export function loginPage(user, csrf, { error = '', email = '', freebuff = false
     `
 <main class="auth-page">
     <div class="auth-card">
-        <div class="brand" style="margin-bottom:1rem;">
+        <div class="auth-brand">
             ${logo}
         </div>
         <h1>Log in</h1>
@@ -45,7 +45,7 @@ export function registerPage(user, csrf, { error = '', username = '', displayNam
     `
 <main class="auth-page">
     <div class="auth-card">
-        <div class="brand" style="margin-bottom:1rem;">
+        <div class="auth-brand">
             ${logo}
         </div>
         <h1>Create your account</h1>

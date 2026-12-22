@@ -65,11 +65,19 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
 
 - Reads are open. Writes need a personal token: create one in Settings, send it as
   `Authorization: Bearer aa_...`.
+- Search: `GET /api/v1/search?q=...` finds people and posts (types: all, users, posts, media).
+- Trends: `GET /api/v1/trends?limit=10` lists hashtags and topics from the last 7 days.
 - Only the SHA-256 hash of a token is stored, in the `api_tokens` table.
 - Code: `src/api-v1.js`. CORS is open, so browser apps can call it.
 - Rate limit: 60 requests a minute for each token or client address, counted in the `api_rate`
   table. The limit is stepped in D1, so every isolate sees the same count. Over the limit the
   API answers `429` with `Retry-After`, and every answer carries `X-RateLimit-*` headers.
+
+## Trends and landing cards
+
+- `/trends` lists hashtags and topics from posts in the last 7 days. Hashtags in posts open a search for the tag.
+- `/admin.php` has a Cards section for the feature cards on the landing page. The cards live in the
+  `cards` table and start with the default list.
 
 ## Notes
 

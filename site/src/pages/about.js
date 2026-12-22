@@ -13,10 +13,7 @@ export function aboutPage(user, csrf) {
     : `<a href="/register.php" class="btn btn-primary">Create an account</a>
       <a href="/login.php" class="btn btn-ghost">Log in</a>`;
 
-  const head = `<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
-<style>
+  const head = `<style>
 ${aboutCss}
 </style>`;
 
@@ -55,7 +52,7 @@ ${aboutCss}
         a-amusement is a photo and text social platform designed around what people actually want from social media: real connections, genuine discovery, and the freedom to post without worrying about hidden algorithms or hostile monetisation schemes.
       </p>
       <p class="section-body">
-        You can post text and photos, comment and like. The site works in a browser on a desktop or a phone. Pick light, dark or your system theme, and the site keeps your choice on your account.
+        You can post text and photos, comment, like and follow trends. The site works in a browser on a desktop or a phone. Pick light, dark or your system theme, and the site keeps your choice on your account.
       </p>
       <p class="section-body">
         We think the internet is better when communities set the rules, not advertisers. That's why a-amusement has no ads, no data selling, and no engagement traps.

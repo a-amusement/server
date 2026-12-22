@@ -21,6 +21,19 @@ export { logo, heroSvg, landingCss, aboutCss };
 
 export const APP_NAME = 'a-amusement';
 
+// A short hash of the CSS and JS, used in asset URLs so a new deploy is not
+// hidden behind the browser cache.
+function assetHash(text) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+export const assetVersion = assetHash(mainCss + appJs + themeJs);
+
 export function pageStart({ title, bodyClass = '', user = null, head = '', csrf = '' }) {
   const theme = user ? user.theme || 'system' : 'system';
   const isApp = bodyClass === 'app';
@@ -31,9 +44,9 @@ export function pageStart({ title, bodyClass = '', user = null, head = '', csrf 
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="${csrf}">
     <title>${title} · ${APP_NAME}</title>
-    <link rel="stylesheet" href="/assets/css/main.css">
-    <script src="/assets/js/theme.js" defer></script>
-    ${isApp ? '<script src="/assets/js/app.js" defer></script>' : ''}
+    <link rel="stylesheet" href="/assets/css/main.css?v=${assetVersion}">
+    <script src="/assets/js/theme.js?v=${assetVersion}" defer></script>
+    ${isApp ? `<script src="/assets/js/app.js?v=${assetVersion}" defer></script>` : ''}
     ${head}
 </head>
 <body class="${bodyClass}" data-logged-in="${user ? '1' : '0'}">
@@ -44,8 +57,27 @@ export function pageEnd() {
   return '</body>\n</html>';
 }
 
+const icons = {
+  search: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>',
+  home: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/></svg>',
+  user: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>',
+  admin: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6v6c0 4.2 3.2 7.5 7.5 9 4.3-1.5 7.5-4.8 7.5-9V6L12 3z"/></svg>',
+  settings: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  logout: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>',
+};
+
 export function appHeader(user) {
   const adminLink = user && user.role === 'admin' ? '<a href="/admin.php" class="nav-link">Admin</a>' : '';
+  const mobileNav = user
+    ? `<nav class="mobile-nav" aria-label="Main navigation">
+        <a href="/home" class="mobile-nav-link">${icons.home}<span>Home</span></a>
+        <a href="/search" class="mobile-nav-link">${icons.search}<span>Search</span></a>
+        <a href="/profile.php?u=${user.username}" class="mobile-nav-link">${icons.user}<span>Profile</span></a>
+        ${user.role === 'admin' ? `<a href="/admin.php" class="mobile-nav-link">${icons.admin}<span>Admin</span></a>` : ''}
+        <a href="/settings.php" class="mobile-nav-link">${icons.settings}<span>Settings</span></a>
+        <a href="/logout.php" class="mobile-nav-link">${icons.logout}<span>Log out</span></a>
+    </nav>`
+    : '';
   return `<header class="topbar">
     <div class="topbar-inner">
         <a class="brand" href="/home" aria-label="a-amusement home">
@@ -53,6 +85,8 @@ export function appHeader(user) {
         </a>
         <nav class="topbar-nav">
             <a href="/home" class="nav-link">Feed</a>
+            <a href="/search" class="nav-link">Search</a>
+            <a href="/trends" class="nav-link">Trends</a>
             ${
               user
                 ? `<a href="/profile.php?u=${user.username}" class="nav-link">Profile</a>
@@ -72,7 +106,7 @@ export function appHeader(user) {
             }
         </nav>
     </div>
-</header>`;
+</header>${mobileNav}`;
 }
 
 export const themeToggle = `<button type="button" class="theme-toggle" aria-label="Toggle theme" title="Toggle light/dark mode">
