@@ -35,12 +35,23 @@
   function renderComment(comment) {
     const el = document.createElement('div');
     el.className = 'comment-item';
+    const id = Number(comment.id || 0);
+    let actions = '';
+    if (id) {
+      if (comment.can_delete) {
+        actions += '<button type="button" class="comment-action delete-comment" data-comment-id="' + id + '">Delete</button>';
+      }
+      if (comment.can_report) {
+        actions += '<button type="button" class="comment-action report-comment" data-comment-id="' + id + '">Report</button>';
+      }
+    }
     el.innerHTML = `
       ${avatarHtml(comment.avatar_url)}
       <div class="comment-body">
         <strong>${escapeHtml(comment.display_name || comment.username)}</strong>
         <span class="muted">@${escapeHtml(comment.username)} · ${escapeHtml(comment.time_ago)}</span>
         <p>${escapeHtml(comment.content).replace(/\n/g, '<br>')}</p>
+        ${actions ? '<div class="comment-actions">' + actions + '</div>' : ''}
       </div>
     `;
     return el;
@@ -52,6 +63,241 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function setupNotifications() {
+    const bell = document.querySelector('.notif-bell');
+    if (!bell) return;
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {
+        // The bell and page alerts still work without the service worker.
+      });
+    }
+
+    const countEl = bell.querySelector('.notif-count');
+    const panel = document.createElement('div');
+    panel.className = 'notif-panel hidden';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', 'Notifications');
+    panel.innerHTML = `
+      <div class="notif-head">
+        <h2>Notifications</h2>
+        <button type="button" class="btn btn-ghost btn-sm notif-mark-all">Mark all read</button>
+      </div>
+      <div class="notif-alerts"></div>
+      <div class="notif-list"></div>
+    `;
+    document.body.appendChild(panel);
+
+    const listEl = panel.querySelector('.notif-list');
+    const alertsEl = panel.querySelector('.notif-alerts');
+    const markAllBtn = panel.querySelector('.notif-mark-all');
+
+    let items = [];
+    let lastId = 0;
+    let toastTimer = null;
+
+    function setUnread(value) {
+      const n = Math.max(0, Number(value) || 0);
+      countEl.textContent = n > 99 ? '99+' : String(n);
+      countEl.hidden = n === 0;
+      bell.classList.toggle('has-unread', n > 0);
+    }
+
+    function updateAlertsButton() {
+      if (!('Notification' in window)) {
+        alertsEl.innerHTML = '';
+        return;
+      }
+      const state = Notification.permission;
+      if (state === 'granted') {
+        alertsEl.innerHTML = '<span class="notif-alert-state">Browser alerts are on.</span>';
+        return;
+      }
+      if (state === 'denied') {
+        alertsEl.innerHTML = '<span class="notif-alert-state">Browser alerts are blocked in this browser.</span>';
+        return;
+      }
+      alertsEl.innerHTML = '<button type="button" class="btn btn-ghost btn-sm notif-ask">Turn on browser alerts</button>';
+      const ask = alertsEl.querySelector('.notif-ask');
+      if (ask) {
+        ask.addEventListener('click', async () => {
+          try {
+            await Notification.requestPermission();
+          } catch (err) {
+            // Older browsers use a callback only.
+          }
+          updateAlertsButton();
+        });
+      }
+    }
+
+    function renderList() {
+      if (!items.length) {
+        listEl.innerHTML = '<p class="notif-empty">No notifications yet. New posts will show here.</p>';
+        markAllBtn.disabled = true;
+        return;
+      }
+      markAllBtn.disabled = false;
+      listEl.innerHTML = items
+        .map((n) => {
+          const name = n.actor.display_name || n.actor.username;
+          const text = n.post.content ? n.post.content : 'Shared a photo';
+          const href = escapeHtml(n.post.url);
+          return `<a class="notif-item${n.read ? '' : ' unread'}" href="${href}" data-notif-id="${Number(n.id)}">
+        ${avatarHtml(n.actor.avatar_url)}
+        <span class="notif-item-body">
+            <span class="notif-item-meta"><strong>${escapeHtml(name)}</strong> · ${escapeHtml(n.time_ago || '')}</span>
+            <span class="notif-item-text">${escapeHtml(text.length > 90 ? text.slice(0, 90) + '…' : text)}</span>
+        </span>
+      </a>`;
+        })
+        .join('');
+    }
+
+    function showToast(n) {
+      document.querySelectorAll('.notif-toast').forEach((el) => el.remove());
+      const name = n.actor.display_name || n.actor.username;
+      const toast = document.createElement('a');
+      toast.className = 'notif-toast';
+      toast.href = n.post.url;
+      toast.innerHTML = `<strong>New post from ${escapeHtml(name)}</strong><span>${escapeHtml((n.post.content || 'Shared a photo').slice(0, 80))}</span>`;
+      toast.addEventListener('click', async (event) => {
+        event.preventDefault();
+        await markRead(n);
+        window.location.href = n.post.url;
+      });
+      document.body.appendChild(toast);
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.remove(), 7000);
+    }
+
+    function pushNotify(n) {
+      if (!('Notification' in window) || Notification.permission !== 'granted') return;
+      try {
+        const note = new Notification('New post from ' + (n.actor.display_name || n.actor.username), {
+          body: n.post.content ? n.post.content.slice(0, 120) : 'Shared a photo',
+          icon: '/assets/img/logo.svg',
+          tag: 'aa-post-' + n.post.id,
+        });
+        note.onclick = () => {
+          window.focus();
+          window.location.href = n.post.url;
+        };
+      } catch (err) {
+        // The bell and toast still update when the browser blocks page notifications.
+      }
+    }
+
+    async function markRead(notification) {
+      if (notification.read) return;
+      try {
+        const data = await api('/api/notifications.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'mark_read', id: notification.id }),
+        });
+        notification.read = true;
+        setUnread(data.unread);
+        renderList();
+      } catch (err) {
+        // Keep the link working even when the mark fails.
+      }
+    }
+
+    async function refresh(after, announce) {
+      try {
+        const query = after > 0 ? `?after=${Number(after)}&limit=20` : '?limit=20';
+        const data = await api('/api/notifications.php' + query);
+        setUnread(data.unread);
+        const fresh = Array.isArray(data.notifications) ? data.notifications : [];
+        if (after > 0) {
+          if (fresh.length) {
+            items = fresh.concat(items).slice(0, 20);
+            renderList();
+            if (announce) {
+              fresh.slice().reverse().forEach(pushNotify);
+              showToast(fresh[0]);
+            }
+          }
+          lastId = Math.max(lastId, Number(data.latest_id) || 0);
+        } else {
+          items = fresh;
+          lastId = Number(data.latest_id) || 0;
+          renderList();
+        }
+      } catch (err) {
+        // A failed poll is quiet; the next poll tries again.
+      }
+    }
+
+    bell.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const opening = panel.classList.contains('hidden');
+      panel.classList.toggle('hidden');
+      bell.setAttribute('aria-expanded', opening ? 'true' : 'false');
+      if (opening) refresh(0, false);
+    });
+
+    panel.addEventListener('click', (event) => {
+      event.stopPropagation();
+    });
+
+    document.addEventListener('click', () => {
+      if (!panel.classList.contains('hidden')) {
+        panel.classList.add('hidden');
+        bell.setAttribute('aria-expanded', 'false');
+      }
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !panel.classList.contains('hidden')) {
+        panel.classList.add('hidden');
+        bell.setAttribute('aria-expanded', 'false');
+      }
+    });
+
+    listEl.addEventListener('click', (event) => {
+      const link = event.target instanceof Element ? event.target.closest('.notif-item') : null;
+      if (!link) return;
+      event.preventDefault();
+      const id = Number(link.dataset.notifId || 0);
+      const item = items.find((n) => Number(n.id) === id);
+      if (item) markRead(item);
+      window.location.href = link.getAttribute('href') || '/home';
+    });
+
+    markAllBtn.addEventListener('click', async () => {
+      try {
+        const data = await api('/api/notifications.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'mark_all' }),
+        });
+        items = items.map((n) => Object.assign({}, n, { read: true }));
+        setUnread(data.unread);
+        renderList();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+
+    updateAlertsButton();
+    renderList();
+    refresh(0, false);
+
+    setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refresh(lastId, true);
+      }
+    }, 15000);
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        refresh(lastId, true);
+      }
+    });
   }
 
   document.addEventListener('DOMContentLoaded', () => {
@@ -83,7 +329,7 @@
         submitBtn.disabled = true;
         try {
           await api('/api/posts.php', { method: 'POST', body: formData });
-          window.location.reload();
+          window.location.href = '/home';
         } catch (err) {
           alert(err.message);
         } finally {
@@ -94,7 +340,7 @@
 
     // Bound again for cards added later by "Load older posts".
     function bindPostActions(root) {
-      document.querySelectorAll('.like-btn').forEach((btn) => {
+      root.querySelectorAll('.like-btn').forEach((btn) => {
         btn.addEventListener('click', async () => {
           if (btn.disabled) return;
           const postId = btn.dataset.postId;
@@ -104,18 +350,41 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ post_id: Number(postId) }),
             });
-            btn.classList.toggle('active', data.liked);
-            updateCount(btn, data.likes);
+            document.querySelectorAll(`.like-btn[data-post-id="${postId}"]`).forEach((other) => {
+              other.classList.toggle('active', data.liked);
+              updateCount(other, data.likes);
+            });
           } catch (err) {
             alert(err.message);
           }
         });
       });
 
-      document.querySelectorAll('.comment-toggle').forEach((btn) => {
+      root.querySelectorAll('.repost-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          if (btn.disabled) return;
+          const postId = btn.dataset.postId;
+          try {
+            const data = await api('/api/repost.php', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ post_id: Number(postId) }),
+            });
+            document.querySelectorAll(`.repost-btn[data-post-id="${postId}"]`).forEach((other) => {
+              other.classList.toggle('active', data.reposted);
+              updateCount(other, data.reposts);
+            });
+          } catch (err) {
+            alert(err.message);
+          }
+        });
+      });
+
+      root.querySelectorAll('.comment-toggle').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const postId = btn.dataset.postId;
-          const panel = document.querySelector(`.comments-panel[data-post-id="${postId}"]`);
+          const card = btn.closest('.post-card');
+          const panel = card ? card.querySelector('.comments-panel') : document.querySelector(`.comments-panel[data-post-id="${postId}"]`);
           if (!panel) return;
           const opening = panel.classList.contains('hidden');
           panel.classList.toggle('hidden');
@@ -137,7 +406,7 @@
         });
       });
 
-      document.querySelectorAll('.comment-form').forEach((form) => {
+      root.querySelectorAll('.comment-form').forEach((form) => {
         form.addEventListener('submit', async (e) => {
           e.preventDefault();
           const postId = form.dataset.postId;
@@ -159,7 +428,8 @@
               list.innerHTML = '';
             }
             list.appendChild(renderComment(data.comment));
-            const toggle = document.querySelector(`.comment-toggle[data-post-id="${postId}"] .count`);
+            const card = form.closest('.post-card');
+            const toggle = (card || document).querySelector(`.comment-toggle[data-post-id="${postId}"] .count`);
             if (toggle) {
               toggle.textContent = String(data.comments);
             }
@@ -171,7 +441,28 @@
         });
       });
 
-      document.querySelectorAll('.delete-post').forEach((btn) => {
+      root.querySelectorAll('.report-post').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          if (btn.disabled) return;
+          const postId = btn.dataset.postId;
+          const reason = prompt('Why do you report this post? (optional)');
+          if (reason === null) return;
+          try {
+            const data = await api('/api/report.php', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ post_id: Number(postId), reason }),
+            });
+            btn.disabled = true;
+            btn.classList.add('reported');
+            alert(data.message || 'Thank you. A moderator will look at it.');
+          } catch (err) {
+            alert(err.message);
+          }
+        });
+      });
+
+      root.querySelectorAll('.delete-post').forEach((btn) => {
         btn.addEventListener('click', async () => {
           if (!confirm('Delete this post?')) return;
           const postId = btn.dataset.postId;
@@ -189,6 +480,59 @@
       });
     }
 
+    // Comments are drawn after the page loads, so one listener handles their buttons.
+    document.addEventListener('click', async (event) => {
+      const target = event.target instanceof Element ? event.target.closest('.delete-comment, .report-comment') : null;
+      if (!target) return;
+      const commentId = Number(target.dataset.commentId || 0);
+      if (!commentId) return;
+
+      if (target.classList.contains('report-comment')) {
+        const reason = prompt('Why do you report this comment? (optional)');
+        if (reason === null) return;
+        try {
+          const data = await api('/api/report.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ comment_id: commentId, reason }),
+          });
+          target.disabled = true;
+          target.textContent = 'Reported';
+          alert(data.message || 'Thank you. A moderator will look at it.');
+        } catch (err) {
+          alert(err.message);
+        }
+        return;
+      }
+
+      if (!confirm('Delete this comment?')) return;
+      const panel = target.closest('.comments-panel');
+      const postId = panel ? panel.dataset.postId : '';
+      try {
+        const data = await api('/api/delete-comment.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ comment_id: commentId }),
+        });
+        const item = target.closest('.comment-item');
+        if (item) item.remove();
+        if (panel) {
+          const list = panel.querySelector('.comments-list');
+          if (list && !list.querySelector('.comment-item')) {
+            list.innerHTML = '<p class="muted">No comments yet.</p>';
+          }
+          const card = panel ? panel.closest('.post-card') : null;
+          const count = (card || document).querySelector(`.comment-toggle[data-post-id="${postId}"] .count`);
+          if (count && typeof data.comments === 'number') {
+            count.textContent = String(data.comments);
+          }
+        }
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+
+    setupNotifications();
     bindPostActions(document);
 
     const loadMore = document.getElementById('load-more');

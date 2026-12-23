@@ -39,7 +39,7 @@ to skip the import.
 ## Tests
 
     node test/e2e.mjs      # pages, posts, uploads, likes, comments, theme, settings, paging
-    node test/admin.mjs    # admin roles and moderator delete (local database only)
+    node test/admin.mjs    # admin roles, moderation and the signup switch (local database only)
 
 `e2e.mjs` works against any copy of the app:
 
@@ -51,6 +51,11 @@ to skip the import.
 
 This writes `dist/worker.js` and `dist/manifest.json`. Deploy the manifest to the site.
 Add D1 storage as `DB` and R2 storage as `FILES` for each environment before the first deploy.
+
+The Publish button runs `npm run build` in the repository root. The root `package.json`
+calls `site/publish-build.mjs`, which installs `site/node_modules` when it is missing and
+runs the build in `site/`. The root `wrangler.jsonc` points at `site/dist/worker.js` and
+keeps the `DB` and `FILES` bindings. Local development still uses `site/wrangler.jsonc`.
 
 ## Make yourself an admin
 
@@ -67,11 +72,25 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
   `Authorization: Bearer aa_...`.
 - Search: `GET /api/v1/search?q=...` finds people and posts (types: all, users, posts, media).
 - Trends: `GET /api/v1/trends?limit=10` lists hashtags and topics from the last 7 days.
+- Notifications: `GET /api/v1/notifications?after=&limit=20` and `POST /api/v1/notifications/read`
+  need a token. A new post makes one notification for each active user except the author.
 - Only the SHA-256 hash of a token is stored, in the `api_tokens` table.
 - Code: `src/api-v1.js`. CORS is open, so browser apps can call it.
 - Rate limit: 60 requests a minute for each token or client address, counted in the `api_rate`
   table. The limit is stepped in D1, so every isolate sees the same count. Over the limit the
   API answers `429` with `Retry-After`, and every answer carries `X-RateLimit-*` headers.
+
+## Reposts and quote posts
+
+- A repost shares an existing post. It is stored as a row in `posts` with `repost_of_id` set and
+  no text or image. One user can repost a post once. The repost shows on the home feed and on the
+  reposter's profile with a "reposted" note. `POST /api/repost.php` toggles it; the public API has
+  `POST` and `DELETE /api/v1/posts/{id}/repost`.
+- A quote post is a new post with `quote_post_id` set. It can have its own text, a photo, or both,
+  and shows the quoted post inside a box. The Quote button opens the home composer with the quoted
+  post attached (`/home?quote={id}`). Empty posts are allowed only when they quote a post.
+- When a post is deleted, its reposts go too, open reports close, and quote posts stay up with the
+  quote link cleared. Terminating an account does the same for its posts.
 
 ## Trends and landing cards
 
@@ -79,8 +98,41 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
 - `/admin.php` has a Cards section for the feature cards on the landing page. The cards live in the
   `cards` table and start with the default list.
 
+## Live notifications
+
+- A new post makes a notification for every active user except the author. The rows live in the
+  `notifications` table. When a post is deleted, its notifications go too.
+- Signed-in pages show a bell with an unread count. The page checks `/api/notifications.php` every
+  15 seconds while it is open. A new post shows a toast, and a browser Notification when the user
+  turns alerts on in the bell panel. Alerts work while the site is open in a tab.
+- `/api/notifications.php` needs the session cookie, and CSRF for `mark_read` / `mark_all`.
+- Code: `src/notifications.js`, the bell in `src/layout.js`, and the client code in `assets/js/app.js`.
+- Service worker: `assets/js/sw.js` is served at `/sw.js` and registered on signed-in pages.
+  It does not cache pages. It shows a notification for each push message and opens the post when
+  the user clicks it. Push messages are JSON: `{ title, body, url, tag, icon }`.
+  The server does not send push messages yet (that needs push keys and saved subscriptions).
+
+## Moderation
+
+- Signed-in users can report a post or a comment. Reports go to the `reports` table.
+  `/admin.php` opens for admins and moderators. Moderators see the signup switch and open reports;
+  admins also see users, cards and recent posts. Both can delete a reported post or comment, or dismiss the report.
+- Moderators and admins can close signup for a while with the switch on `/admin.php`. The value is
+  stored as `signup_closed` in the `settings` table. While signup is closed, `/register.php` shows a
+  message, the signup form answers `403`, and Freebuff linking cannot make a new account. Existing
+  users can still log in and link an account.
+- Comment authors, moderators and admins can delete a comment from the feed. The JSON API has
+  `DELETE /api/v1/comments/{id}`.
+- `/admin.php` can suspend or terminate a user. A suspended user is signed out at once and cannot
+  sign in again until an admin restores the account. A terminated account is closed for good:
+  its posts, comments, likes, tokens and links are deleted. A terminated profile answers 404.
+
 ## Notes
 
+- The login form blocks an account after 10 wrong passwords in 15 minutes, and an address after
+  30 wrong passwords in 15 minutes. Over the limit it answers `429` with `Retry-After`.
+- The signup form allows 10 new accounts from one address in an hour. Both form limits use the
+  `api_rate` table, like the public API limit. Code: `src/limits.js`.
 - Session and CSRF handling match the PHP app: a session row holds the CSRF token, and every
   form and JSON write checks it.
 - Uploaded images are checked by their first bytes, not by the file name, and are limited to 5 MB.

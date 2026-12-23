@@ -1,0 +1,11 @@
+{
+  "name": "a-amusement",
+  "private": true,
+  "description": "a-amusement. The Freebuff Sites Worker project is in site/.",
+  "scripts": {
+    "build": "node site/publish-build.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.148.0"
+  }
+}

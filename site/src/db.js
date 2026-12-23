@@ -14,6 +14,7 @@ const SCHEMA = [
     bio TEXT NOT NULL DEFAULT '',
     avatar_path TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'moderator', 'admin')),
+    status TEXT NOT NULL DEFAULT 'active',
     theme TEXT NOT NULL DEFAULT 'system' CHECK (theme IN ('light', 'dark', 'system')),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -23,6 +24,8 @@ const SCHEMA = [
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     content TEXT NOT NULL DEFAULT '',
     image_path TEXT NOT NULL DEFAULT '',
+    repost_of_id INTEGER,
+    quote_post_id INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`,
@@ -85,6 +88,42 @@ const SCHEMA = [
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`,
+  // Reports from users on a post or a comment. An admin or moderator resolves them.
+  `CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    post_id INTEGER REFERENCES posts(id) ON DELETE CASCADE,
+    comment_id INTEGER REFERENCES comments(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed', 'dismissed')),
+    resolved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    resolved_at TEXT,
+    created_at TEXT NOT NULL,
+    CHECK (post_id IS NOT NULL OR comment_id IS NOT NULL)
+  )`,
+  // Site-wide settings, such as the temporary signup switch.
+  `CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+  )`,
+  // New-post notifications for each user. The bell and the API read this table.
+  `CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    actor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    post_id INTEGER REFERENCES posts(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'new_post',
+    read_at TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, id DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(user_id, read_at)',
+  'CREATE INDEX IF NOT EXISTS idx_notifications_post ON notifications(post_id)',
+  'CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, created_at DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_reports_post_id ON reports(post_id)',
+  'CREATE INDEX IF NOT EXISTS idx_reports_comment_id ON reports(comment_id)',
   'CREATE INDEX IF NOT EXISTS idx_posts_user_id ON posts(user_id)',
   'CREATE INDEX IF NOT EXISTS idx_posts_created_at ON posts(created_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_comments_post_id ON comments(post_id)',
@@ -111,10 +150,51 @@ async function ensureCards(env) {
   await env.DB.batch(statements);
 }
 
+// Older databases have no users.status column yet. Add it once.
+async function ensureUserColumns(env) {
+  const { results } = await env.DB.prepare('PRAGMA table_info(users)').all();
+  const names = new Set((results || []).map((col) => col.name));
+  if (!names.has('status')) {
+    try {
+      await env.DB.prepare("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'").run();
+    } catch (err) {
+      // Another request may have added the column first.
+      if (!/duplicate column/i.test(String(err && err.message))) throw err;
+    }
+  }
+}
+
+// Older databases have no repost or quote columns yet. Add them once.
+async function ensurePostColumns(env) {
+  const { results } = await env.DB.prepare('PRAGMA table_info(posts)').all();
+  const names = new Set((results || []).map((col) => col.name));
+  const missing = [];
+  if (!names.has('repost_of_id')) missing.push('repost_of_id INTEGER');
+  if (!names.has('quote_post_id')) missing.push('quote_post_id INTEGER');
+  for (const column of missing) {
+    try {
+      await env.DB.prepare(`ALTER TABLE posts ADD COLUMN ${column}`).run();
+    } catch (err) {
+      // Another request may have added the column first.
+      if (!/duplicate column/i.test(String(err && err.message))) throw err;
+    }
+  }
+  // One repost for each user and post. A repost row holds only the link.
+  await env.DB.batch([
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_posts_repost_of_id ON posts(repost_of_id)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_posts_quote_post_id ON posts(quote_post_id)'),
+    env.DB.prepare(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_repost_unique ON posts(user_id, repost_of_id) WHERE repost_of_id IS NOT NULL'
+    ),
+  ]);
+}
+
 export function ensureSchema(env) {
   if (ready === null) {
     ready = (async () => {
       await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+      await ensureUserColumns(env);
+      await ensurePostColumns(env);
       await ensureImport(env);
       await ensureCards(env);
     })().catch((err) => {

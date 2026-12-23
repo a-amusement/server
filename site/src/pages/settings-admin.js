@@ -162,7 +162,19 @@ function cardFormMarkup(card, csrf, action, submitLabel, cardId = 0) {
 export function adminPage(
   user,
   csrf,
-  { users = [], recentPosts = [], cards = [], cardDraft = null, message = '', error = '' } = {}
+  {
+    isAdmin = true,
+    users = [],
+    reports = [],
+    recentPosts = [],
+    cards = [],
+    cardDraft = null,
+    signupClosed = false,
+    signupBy = '',
+    signupAt = '',
+    message = '',
+    error = '',
+  } = {}
 ) {
   const rows = users
     .map((row) => {
@@ -171,10 +183,32 @@ export function adminPage(
           (role) => `<option value="${role}" ${row.role === role ? 'selected' : ''}>${role}</option>`
         )
         .join('\n                                        ');
+      const status = row.status || 'active';
+      const self = Number(row.id) === Number(user.id);
+      const badge =
+        status !== 'active'
+          ? `<span class="status-badge ${e(status)}">${status === 'suspended' ? 'Suspended' : 'Terminated'}</span>`
+          : '';
+      let moderation = '';
+      if (!self && status !== 'terminated') {
+        moderation += `
+                                <form method="post" class="inline-form">
+                                    ${csrfField(csrf)}
+                                    <input type="hidden" name="action" value="${status === 'active' ? 'suspend_user' : 'activate_user'}">
+                                    <input type="hidden" name="user_id" value="${Number(row.id)}">
+                                    <button type="submit" class="btn btn-ghost btn-sm">${status === 'active' ? 'Suspend' : 'Restore'}</button>
+                                </form>
+                                <form method="post" class="inline-form" onsubmit="return confirm('Terminate this account? Its posts and comments will be deleted.');">
+                                    ${csrfField(csrf)}
+                                    <input type="hidden" name="action" value="terminate_user">
+                                    <input type="hidden" name="user_id" value="${Number(row.id)}">
+                                    <button type="submit" class="btn btn-ghost btn-sm btn-danger">Terminate</button>
+                                </form>`;
+      }
       return `<tr>
                             <td>
                                 <strong>@${e(row.username)}</strong>
-                                ${row.display_name ? `<span class="muted"> · ${e(row.display_name)}</span>` : ''}
+                                ${row.display_name ? `<span class="muted"> · ${e(row.display_name)}</span>` : ''}${badge}
                             </td>
                             <td>${e(row.email)}</td>
                             <td>
@@ -188,10 +222,45 @@ export function adminPage(
                                     <button type="submit" class="btn btn-ghost btn-sm">Save</button>
                                 </form>
                             </td>
-                            <td><a href="/profile.php?u=${e(row.username)}">View</a></td>
+                            <td>
+                                <div class="admin-user-actions">
+                                    <a href="/profile.php?u=${e(row.username)}">View</a>${moderation}
+                                </div>
+                            </td>
                         </tr>`;
     })
     .join('\n                        ');
+
+  const reportRows = reports
+    .map((report) => {
+      const isPost = Number(report.post_id) > 0;
+      const kind = isPost ? 'post' : 'comment';
+      const targetId = isPost ? Number(report.post_id) : Number(report.comment_id);
+      return `<div class="admin-report-row" data-report-id="${Number(report.id)}">
+                <div class="admin-report-body">
+                    <span class="report-kind">${isPost ? 'Post' : 'Comment'}</span>
+                    <strong>@${e(report.author || 'unknown')}</strong>
+                    <span class="muted"> · reported by @${e(report.reporter)} · ${e(timeAgo(report.created_at))}</span>
+                    <p>${report.content ? nl2br(shorten(report.content, 160)) : '<span class="muted">No text</span>'}</p>
+                    ${report.reason ? `<p class="muted">Reason: ${e(report.reason)}</p>` : ''}
+                </div>
+                <div class="admin-report-actions">
+                    <form method="post" class="inline-form" onsubmit="return confirm('Delete this ${kind}?');">
+                        ${csrfField(csrf)}
+                        <input type="hidden" name="action" value="${isPost ? 'delete_post' : 'delete_comment'}">
+                        <input type="hidden" name="${isPost ? 'post_id' : 'comment_id'}" value="${targetId}">
+                        <button type="submit" class="btn btn-ghost btn-sm">Delete ${kind}</button>
+                    </form>
+                    <form method="post" class="inline-form">
+                        ${csrfField(csrf)}
+                        <input type="hidden" name="action" value="dismiss_report">
+                        <input type="hidden" name="report_id" value="${Number(report.id)}">
+                        <button type="submit" class="btn btn-ghost btn-sm">Dismiss</button>
+                    </form>
+                </div>
+            </div>`;
+    })
+    .join('\n            ');
 
   const postRows = recentPosts
     .map(
@@ -246,22 +315,27 @@ export function adminPage(
     ? { icon: '', title: '', body: '', sort_order: '100', visible: true, ...cardDraft }
     : { icon: '', title: '', body: '', sort_order: '100', visible: true };
 
-  return (
-    pageStart({ title: 'Admin', bodyClass: 'app', user, csrf }) +
-    appHeader(user) +
-    `
-<main class="page-shell">
-    <aside class="sidebar sidebar-left"></aside>
-    <section class="feed-column">
-        <div class="profile-card">
-            <h1>Administration</h1>
-            <p class="muted">Manage roles, landing cards and recent posts.</p>
-            ${message ? `<div class="alert alert-success">${e(message)}</div>` : ''}
-            ${error ? `<div class="alert alert-error">${e(error)}</div>` : ''}
-        </div>
+  const signupCard = `
+        <div class="profile-card" id="signups">
+            <h2>Signups</h2>
+            <p class="muted">Close signup to stop new accounts for a while. Existing users can still log in.</p>
+            <p><strong>${signupClosed ? 'Signups are closed.' : 'Signups are open.'}</strong>${
+              signupClosed && signupBy
+                ? `<span class="muted"> · closed by @${e(signupBy)}${signupAt ? ` · ${e(timeAgo(signupAt))}` : ''}</span>`
+                : ''
+            }</p>
+            <form method="post" class="inline-form">
+                ${csrfField(csrf)}
+                <input type="hidden" name="action" value="${signupClosed ? 'open_signup' : 'close_signup'}">
+                <button type="submit" class="btn ${signupClosed ? 'btn-primary' : 'btn-ghost'} btn-sm">${signupClosed ? 'Open signup' : 'Close signup'}</button>
+            </form>
+        </div>`;
 
+  const usersSection = isAdmin
+    ? `
         <div class="profile-card">
             <h2>Users</h2>
+            <p class="muted">Suspend stops a user from signing in. Terminate closes the account and deletes its posts, comments, likes and tokens.</p>
             <div class="admin-table-wrap">
                 <table class="admin-table">
                     <thead>
@@ -277,8 +351,11 @@ export function adminPage(
                     </tbody>
                 </table>
             </div>
-        </div>
+        </div>`
+    : '';
 
+  const cardsSection = isAdmin
+    ? `
         <div class="profile-card" id="cards">
             <h2>Cards</h2>
             <p class="muted">These cards show in the "What you can do" grid on the landing page. A lower order number comes first. Hidden cards stay off the page.</p>
@@ -287,13 +364,41 @@ export function adminPage(
                 <summary class="btn btn-ghost btn-sm">Add a card</summary>
                 ${cardFormMarkup(addCard, csrf, 'add_card', 'Add card')}
             </details>
-        </div>
+        </div>`
+    : '';
 
+  const recentSection = isAdmin
+    ? `
         <div class="profile-card">
             <h2>Recent posts</h2>
             ${recentPosts.length ? '' : '<p class="muted">No posts yet.</p>'}
             ${postRows}
+        </div>`
+    : '';
+
+  return (
+    pageStart({ title: isAdmin ? 'Admin' : 'Moderation', bodyClass: 'app', user, csrf }) +
+    appHeader(user) +
+    `
+<main class="page-shell">
+    <aside class="sidebar sidebar-left"></aside>
+    <section class="feed-column">
+        <div class="profile-card">
+            <h1>${isAdmin ? 'Administration' : 'Moderation'}</h1>
+            <p class="muted">${isAdmin ? 'Manage roles, reports, signups, landing cards and recent posts.' : 'Manage reports and signups.'}</p>
+            ${message ? `<div class="alert alert-success">${e(message)}</div>` : ''}
+            ${error ? `<div class="alert alert-error">${e(error)}</div>` : ''}
         </div>
+${signupCard}
+${usersSection}
+
+        <div class="profile-card" id="reports">
+            <h2>Reports</h2>
+            <p class="muted">Open reports from users. Delete the post or comment, or dismiss the report.</p>
+            ${reports.length ? reportRows : '<p class="muted">No open reports.</p>'}
+        </div>
+${cardsSection}
+${recentSection}
     </section>
     <aside class="sidebar sidebar-right"></aside>
 </main>

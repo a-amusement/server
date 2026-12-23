@@ -2,13 +2,13 @@
 
 import { pageStart, pageEnd, appHeader } from '../layout.js';
 import { e, avatarHtml } from '../util.js';
-import { renderPostCard } from '../feed.js';
+import { renderPostCard, renderEmbeddedPost } from '../feed.js';
 import { renderTrendsCard } from '../trends.js';
 
 const IMAGE_ICON =
   '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>';
 
-export function homePage(user, csrf, page, feedError = '', trends = []) {
+export function homePage(user, csrf, page, feedError = '', trends = [], quotePost = null) {
   const cards = page.posts.map((post) => renderPostCard(post, user)).join('\n');
   const displayName = user.display_name || user.username;
   const loadMore = page.hasMore
@@ -43,7 +43,21 @@ export function homePage(user, csrf, page, feedError = '', trends = []) {
             <div class="compose-row">
                 ${avatarHtml(user)}
                 <form id="compose-form" class="compose-form" enctype="multipart/form-data">
-                    <textarea name="content" rows="3" maxlength="2000" placeholder="What's happening?"></textarea>
+                    <textarea name="content" rows="3" maxlength="2000" placeholder="${
+                      quotePost ? 'Add a comment (optional)' : "What's happening?"
+                    }"></textarea>
+                    ${
+                      quotePost
+                        ? `<div class="compose-quote" id="compose-quote">
+                        <input type="hidden" name="quote_post_id" value="${Number(quotePost.id)}">
+                        <div class="compose-quote-head">
+                            <span class="muted">Quoting @${e(quotePost.username)}</span>
+                            <a href="/home" class="compose-quote-cancel">Cancel</a>
+                        </div>
+                        ${renderEmbeddedPost(quotePost)}
+                    </div>`
+                        : ''
+                    }
                     <div id="compose-preview" class="preview-wrap hidden"></div>
                     <div class="compose-actions">
                         <label class="file-label">
@@ -51,7 +65,7 @@ export function homePage(user, csrf, page, feedError = '', trends = []) {
                             ${IMAGE_ICON}
                             <span>Add photo</span>
                         </label>
-                        <button type="submit" class="btn btn-primary">Post</button>
+                        <button type="submit" class="btn btn-primary">${quotePost ? 'Quote' : 'Post'}</button>
                     </div>
                 </form>
             </div>

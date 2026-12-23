@@ -64,15 +64,23 @@ async function req(path, options = {}) {
     else jar.set(pair.slice(0, eq), value);
   }
   const text = await res.text();
+  return { status: res.status, location: res.headers.get('Location'), retryAfter: res.headers.get('Retry-After'), text };
+}
+
+async function reqWith(cookie, path, options = {}) {
+  const headers = Object.assign({}, options.headers || {});
+  if (cookie) headers.Cookie = cookie;
+  const res = await fetch(BASE + path, Object.assign({}, options, { headers, redirect: 'manual' }));
+  const text = await res.text();
   return { status: res.status, location: res.headers.get('Location'), text };
 }
 
 const csrf = (html) => (html.match(/name="csrf-token" content="([^"]+)"/) || [, ''])[1];
 
-async function login(email) {
+async function login(email, password = 'secret123') {
   jar.clear();
   const page = await req('/login.php');
-  const form = new URLSearchParams({ email, password: 'secret123', _csrf: csrf(page.text) });
+  const form = new URLSearchParams({ email, password, _csrf: csrf(page.text) });
   const res = await req('/login.php', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -197,6 +205,377 @@ async function main() {
   });
   check('admin cannot demote himself', demoted.text.includes('You cannot remove your own admin role.'));
   check('alice is still an admin', userRow(demoted.text, 'alice').includes('<option value="admin" selected>admin</option>'));
+
+  // --- Reports and comment delete ---
+  const aliceHome2 = await req('/home');
+  const aliceToken2 = csrf(aliceHome2.text);
+  const reportPost = await makePost(aliceToken2, 'report target post');
+  const reportPostId = JSON.parse(reportPost.text).post_id;
+  check('alice can make a report target post', reportPost.status === 200 && reportPostId > 0, reportPost.text.slice(0, 120));
+
+  const aliceComment = await req('/api/comments.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': aliceToken2 },
+    body: JSON.stringify({ post_id: reportPostId, content: 'report target comment' }),
+  });
+  const aliceCommentJson = JSON.parse(aliceComment.text);
+  const aliceCommentId = aliceCommentJson.comment && aliceCommentJson.comment.id;
+  check('own comment has delete flag only', Boolean(aliceCommentId) && aliceCommentJson.comment.can_delete === true && aliceCommentJson.comment.can_report === false, aliceComment.text.slice(0, 200));
+
+  const aliceList = JSON.parse((await req(`/api/comments.php?post_id=${reportPostId}`)).text);
+  const ownComment = (aliceList.comments || []).find((c) => c.id === aliceCommentId);
+  check('own comment in list can be deleted but not reported', Boolean(ownComment && ownComment.can_delete && !ownComment.can_report), JSON.stringify(ownComment));
+
+  const selfReport = await req('/api/report.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': aliceToken2 },
+    body: JSON.stringify({ post_id: reportPostId, reason: 'mine' }),
+  });
+  check('cannot report own post', selfReport.status === 400, selfReport.text.slice(0, 120));
+
+  const noCsrfReport = await req('/api/report.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ post_id: reportPostId }),
+  });
+  check('report without csrf is 419', noCsrfReport.status === 419, String(noCsrfReport.status));
+
+  // A plain user cannot delete another person's comment.
+  const RUN = Date.now().toString(36).slice(-5);
+  const dave = 'dave' + RUN;
+  const daveId = await ensureAccount(dave, dave + '@example.com');
+  check('dave account exists', daveId > 0, String(daveId));
+  const daveLogin = await login(dave + '@example.com');
+  check('dave can log in', daveLogin.status === 302, String(daveLogin.status));
+  const daveHome = await req('/home');
+  const daveToken = csrf(daveHome.text);
+  const daveDelete = await req('/api/delete-comment.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': daveToken },
+    body: JSON.stringify({ comment_id: aliceCommentId }),
+  });
+  check('plain user cannot delete another comment', daveDelete.status === 403, daveDelete.text.slice(0, 120));
+
+  // Dave reports the post and the comment.
+  const reportPostRes = await req('/api/report.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': daveToken },
+    body: JSON.stringify({ post_id: reportPostId, reason: 'spam test' }),
+  });
+  check('report post works', reportPostRes.status === 200 && JSON.parse(reportPostRes.text).ok === true, reportPostRes.text.slice(0, 120));
+  const reportAgain = await req('/api/report.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': daveToken },
+    body: JSON.stringify({ post_id: reportPostId, reason: 'spam test' }),
+  });
+  check('second report is not duplicated', JSON.parse(reportAgain.text).already === true, reportAgain.text.slice(0, 120));
+  const reportCommentRes = await req('/api/report.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': daveToken },
+    body: JSON.stringify({ comment_id: aliceCommentId, reason: 'rude test' }),
+  });
+  check('report comment works', reportCommentRes.status === 200 && JSON.parse(reportCommentRes.text).ok === true, reportCommentRes.text.slice(0, 120));
+
+  // A guest cannot report.
+  jar.clear();
+  const guestReport = await req('/api/report.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ post_id: reportPostId }),
+  });
+  check('guest cannot report', guestReport.status === 401, String(guestReport.status));
+
+  // Dave can delete his own comment, and the comment count drops.
+  await login(dave + '@example.com');
+  const daveHome2 = await req('/home');
+  const daveToken2 = csrf(daveHome2.text);
+  const daveComment = await req('/api/comments.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': daveToken2 },
+    body: JSON.stringify({ post_id: reportPostId, content: 'dave own comment' }),
+  });
+  const daveCommentId = JSON.parse(daveComment.text).comment && JSON.parse(daveComment.text).comment.id;
+  const daveOwnDelete = await req('/api/delete-comment.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': daveToken2 },
+    body: JSON.stringify({ comment_id: daveCommentId }),
+  });
+  check('author can delete own comment', daveOwnDelete.status === 200 && JSON.parse(daveOwnDelete.text).ok === true, daveOwnDelete.text.slice(0, 120));
+  const afterOwnDelete = JSON.parse((await req(`/api/comments.php?post_id=${reportPostId}`)).text).comments || [];
+  check('own deleted comment is gone', !afterOwnDelete.some((c) => c.id === daveCommentId));
+  const missingComment = await req('/api/delete-comment.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': daveToken2 },
+    body: JSON.stringify({ comment_id: 99999999 }),
+  });
+  check('delete missing comment is 404', missingComment.status === 404, String(missingComment.status));
+
+  // Admin page shows the reports and their actions.
+  await login('alice@example.com');
+  const adminReports = await req('/admin.php');
+  check('admin page lists reports', adminReports.text.includes('id="reports"') && adminReports.text.includes('class="admin-report-row"'), adminReports.text.slice(0, 200));
+  const postReportRow = adminReports.text.split('<div class="admin-report-row"').find((r) => r.includes('report target post')) || '';
+  const commentReportRow = adminReports.text.split('<div class="admin-report-row"').find((r) => r.includes('report target comment')) || '';
+  check('post report row has delete post action', postReportRow.includes('value="delete_post"') && postReportRow.includes('spam test'), postReportRow.slice(0, 300));
+  check('comment report row has delete comment action', commentReportRow.includes('value="delete_comment"') && commentReportRow.includes('rude test'), commentReportRow.slice(0, 300));
+
+  // Admin deletes the reported comment from the reports list.
+  const commentTarget = (commentReportRow.match(/name="comment_id" value="(\d+)"/) || [])[1];
+  const delComment = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'delete_comment', comment_id: commentTarget || '0', _csrf: csrf(adminReports.text) }).toString(),
+  });
+  check('admin can delete a comment', delComment.status === 200 && delComment.text.includes('Comment deleted.'), delComment.text.slice(0, 160));
+  check('comment report closes with the comment', !delComment.text.split('<div class="admin-report-row"').some((r) => r.includes('report target comment')));
+  const commentsAfterAdminDelete = JSON.parse((await req(`/api/comments.php?post_id=${reportPostId}`)).text).comments || [];
+  check('reported comment is gone', !commentsAfterAdminDelete.some((c) => c.id === Number(commentTarget)), JSON.stringify(commentsAfterAdminDelete).slice(0, 160));
+
+  // Admin dismisses the post report. The post stays up.
+  const postReportId = (postReportRow.match(/data-report-id="(\d+)"/) || [])[1];
+  const dismiss = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'dismiss_report', report_id: postReportId || '0', _csrf: csrf(delComment.text) }).toString(),
+  });
+  check('admin can dismiss a report', dismiss.status === 200 && dismiss.text.includes('Report dismissed.'), dismiss.text.slice(0, 160));
+  check('dismissed report leaves the post up', (await req('/api/feed.php')).text.includes('report target post'));
+  const cleanupPost = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'delete_post', post_id: String(reportPostId), _csrf: csrf(dismiss.text) }).toString(),
+  });
+  check('admin can delete the reported post', cleanupPost.status === 200 && cleanupPost.text.includes('Post deleted.'), cleanupPost.text.slice(0, 160));
+
+  // A moderator can delete another user's comment.
+  await login(dave + '@example.com');
+  const daveHome3 = await req('/home');
+  const daveToken3 = csrf(daveHome3.text);
+  const davePostRes = await makePost(daveToken3, 'dave moderator comment target');
+  const davePostId = JSON.parse(davePostRes.text).post_id;
+  const daveCommentRes = await req('/api/comments.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': daveToken3 },
+    body: JSON.stringify({ post_id: davePostId, content: 'dave comment to moderate' }),
+  });
+  const daveCommentId2 = JSON.parse(daveCommentRes.text).comment && JSON.parse(daveCommentRes.text).comment.id;
+  await login('bob@example.com');
+  const bobHome = await req('/home');
+  const bobModDelete = await req('/api/delete-comment.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf(bobHome.text) },
+    body: JSON.stringify({ comment_id: daveCommentId2 }),
+  });
+  check('moderator can delete another user comment', bobModDelete.status === 200 && JSON.parse(bobModDelete.text).ok === true, bobModDelete.text.slice(0, 120));
+  const bobCommentList = JSON.parse((await req(`/api/comments.php?post_id=${davePostId}`)).text).comments || [];
+  check('moderator delete removes the comment', !bobCommentList.some((c) => c.id === daveCommentId2), JSON.stringify(bobCommentList).slice(0, 160));
+
+  // --- Moderator signup switch ---
+  const modPage = await req('/admin.php');
+  check('moderator can open the admin page', modPage.status === 200 && modPage.text.includes('id="signups"'), `${modPage.status} ${modPage.text.slice(0, 160)}`);
+  check('moderator page hides admin-only parts', !modPage.text.includes('id="cards"') && !modPage.text.includes('name="set_role"'), modPage.text.slice(0, 160));
+
+  const closedRes = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'close_signup', _csrf: csrf(modPage.text) }).toString(),
+  });
+  check('moderator can close signup', closedRes.status === 200 && closedRes.text.includes('Signups closed.') && closedRes.text.includes('Signups are closed.'), `${closedRes.status} ${closedRes.text.slice(0, 160)}`);
+
+  const closedPage = await req('/register.php');
+  check('signup page shows the closed message', closedPage.status === 200 && closedPage.text.includes('Signups are closed for now.') && !closedPage.text.includes('name="username"'), closedPage.text.slice(0, 200));
+  const lockedName = 'closed' + RUN;
+  const lockedForm = new URLSearchParams({ username: lockedName, email: lockedName + '@example.com', password: 'secret123', display_name: lockedName, _csrf: csrf(closedPage.text) });
+  const lockedReg = await req('/register.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: lockedForm.toString(),
+  });
+  check('signup is blocked while closed', lockedReg.status === 403 && lockedReg.text.includes('Signups are closed for now.'), `${lockedReg.status} ${lockedReg.text.slice(0, 160)}`);
+  check('closed signup makes no account', userId(lockedName) === 0, String(userId(lockedName)));
+
+  const modAdminAction = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'set_role', user_id: String(bobId), role: 'user', _csrf: csrf(closedRes.text) }).toString(),
+  });
+  check('moderator cannot change roles', modAdminAction.status === 403 && modAdminAction.text.includes('Only admins can do that.'), `${modAdminAction.status} ${modAdminAction.text.slice(0, 160)}`);
+  const bobRoleRow = sqlOne(`SELECT role FROM users WHERE id = ${bobId}`);
+  check('moderator role is unchanged', bobRoleRow && bobRoleRow.role === 'moderator', JSON.stringify(bobRoleRow));
+
+  await login('alice@example.com');
+  const signupAdminPage = await req('/admin.php');
+  const reopened = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'open_signup', _csrf: csrf(signupAdminPage.text) }).toString(),
+  });
+  check('admin can open signup again', reopened.status === 200 && reopened.text.includes('Signups opened.') && reopened.text.includes('Signups are open.'), `${reopened.status} ${reopened.text.slice(0, 160)}`);
+  const openPage = await req('/register.php');
+  check('signup form is back', openPage.status === 200 && openPage.text.includes('name="username"') && !openPage.text.includes('Signups are closed for now.'), openPage.text.slice(0, 200));
+
+  // --- Suspend and terminate ---
+  await login('bob@example.com');
+  await req('/home');
+  const bobCookie = `aa_sid=${jar.get('aa_sid') || ''}`;
+
+  await login('alice@example.com');
+  const adminSuspendPage = await req('/admin.php');
+  const suspended = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'suspend_user', user_id: String(bobId), _csrf: csrf(adminSuspendPage.text) }).toString(),
+  });
+  check('admin can suspend a user', suspended.status === 200 && suspended.text.includes('User suspended.'), suspended.text.slice(0, 160));
+  check('suspended user has a status badge', userRow(suspended.text, 'bob').includes('status-badge suspended'), userRow(suspended.text, 'bob').slice(0, 200));
+
+  const selfSuspend = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'suspend_user', user_id: String(aliceId), _csrf: csrf(suspended.text) }).toString(),
+  });
+  check('admin cannot suspend himself', selfSuspend.text.includes('You cannot suspend your own account.'));
+  const selfTerminate = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'terminate_user', user_id: String(aliceId), _csrf: csrf(selfSuspend.text) }).toString(),
+  });
+  check('admin cannot terminate himself', selfTerminate.text.includes('You cannot terminate your own account.'));
+
+  const bobOldHome = await reqWith(bobCookie, '/home');
+  check('suspended user is signed out', bobOldHome.status === 302 && bobOldHome.location === '/login.php', `${bobOldHome.status} ${bobOldHome.location}`);
+  const bobOldPost = await reqWith(bobCookie, '/api/comments.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ post_id: davePostId, content: 'should not work' }),
+  });
+  check('suspended session cannot write', bobOldPost.status === 401, String(bobOldPost.status));
+  const blockedLogin = await login('bob@example.com');
+  check('suspended user cannot log in', blockedLogin.status === 403 && blockedLogin.text.includes('This account is suspended.'), `${blockedLogin.status} ${blockedLogin.text.slice(0, 160)}`);
+
+  await login('alice@example.com');
+  const restorePage = await req('/admin.php');
+  const restored = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'activate_user', user_id: String(bobId), _csrf: csrf(restorePage.text) }).toString(),
+  });
+  check('admin can restore a user', restored.status === 200 && restored.text.includes('User restored.'), restored.text.slice(0, 160));
+  const bobLoginAgain = await login('bob@example.com');
+  check('restored user can log in again', bobLoginAgain.status === 302, String(bobLoginAgain.status));
+
+  // Terminate a throwaway user: the account closes and its content goes.
+  const erin = 'erin' + RUN;
+  const erinId = await ensureAccount(erin, erin + '@example.com');
+  check('terminate target exists', erinId > 0, String(erinId));
+  const erinLogin = await login(erin + '@example.com');
+  check('terminate target can log in', erinLogin.status === 302, String(erinLogin.status));
+  const erinHome = await req('/home');
+  const erinToken = csrf(erinHome.text);
+  const erinPost = await makePost(erinToken, 'erin secret post');
+  const erinPostId = JSON.parse(erinPost.text).post_id;
+  check('terminate target can post', erinPost.status === 200 && erinPostId > 0, erinPost.text.slice(0, 120));
+  const erinComment = await req('/api/comments.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': erinToken },
+    body: JSON.stringify({ post_id: erinPostId, content: 'erin secret comment' }),
+  });
+  check('terminate target can comment', erinComment.status === 200, erinComment.text.slice(0, 120));
+
+  await login('alice@example.com');
+  const beforeTerminate = await req('/admin.php');
+  const terminated = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'terminate_user', user_id: String(erinId), _csrf: csrf(beforeTerminate.text) }).toString(),
+  });
+  check('admin can terminate a user', terminated.status === 200 && terminated.text.includes('User terminated.'), terminated.text.slice(0, 160));
+  const erinRow = userRow(terminated.text, erin);
+  check('terminated user has a status badge', erinRow.includes('status-badge terminated'), erinRow.slice(0, 200));
+  check('terminated user has no moderation buttons', !erinRow.includes('value="suspend_user"') && !erinRow.includes('value="terminate_user"'), erinRow.slice(0, 200));
+  const feedAfterTerminate = await req('/api/feed.php');
+  check('terminated user posts are deleted', !feedAfterTerminate.text.includes('erin secret post') && !feedAfterTerminate.text.includes(`data-post-id="${erinPostId}"`));
+  const commentsAfterTerminate = JSON.parse((await req(`/api/comments.php?post_id=${erinPostId}`)).text).comments || [];
+  check('terminated user comments are deleted', commentsAfterTerminate.length === 0, JSON.stringify(commentsAfterTerminate).slice(0, 160));
+  const terminatedProfile = await req('/profile.php?u=' + erin);
+  check('terminated profile is 404', terminatedProfile.status === 404, String(terminatedProfile.status));
+  const erinBlocked = await login(erin + '@example.com');
+  check('terminated user cannot log in', erinBlocked.status === 403 && erinBlocked.text.includes('This account is terminated.'), `${erinBlocked.status} ${erinBlocked.text.slice(0, 160)}`);
+  const restoreTerminatedPage = await login('alice@example.com');
+  check('admin can log in before the restore check', restoreTerminatedPage.status === 302, String(restoreTerminatedPage.status));
+  const restoreTerminated = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'activate_user', user_id: String(erinId), _csrf: csrf((await req('/admin.php')).text) }).toString(),
+  });
+  check('terminated account cannot be restored', restoreTerminated.text.includes('A terminated account cannot be restored.'), restoreTerminated.text.slice(0, 160));
+
+  // --- Rate limits on the login and signup forms ---
+  sql("DELETE FROM api_rate WHERE key LIKE 'login-fail:%' OR key LIKE 'register:%'");
+
+  // One account gets blocked after 10 wrong passwords.
+  const lockUser = 'lock' + RUN;
+  await ensureAccount(lockUser, lockUser + '@example.com');
+  let wrongRes = null;
+  for (let i = 0; i < 10; i++) {
+    wrongRes = await login(lockUser + '@example.com', 'wrong-pass-' + i);
+  }
+  check('wrong password answers 401', wrongRes && wrongRes.status === 401, wrongRes ? String(wrongRes.status) : 'no response');
+  const accountLocked = await login(lockUser + '@example.com');
+  check(
+    'account is blocked after 10 wrong passwords',
+    accountLocked.status === 429 && accountLocked.text.includes('Too many wrong sign-in tries.') && Number(accountLocked.retryAfter) > 0,
+    `${accountLocked.status} retry=${accountLocked.retryAfter} ${accountLocked.text.slice(0, 160)}`
+  );
+  check('blocked sign in shows the wait time', /Try again in \d+ minutes?\./.test(accountLocked.text), accountLocked.text.slice(0, 200));
+
+  // Clear the lock; wrong tries are counted for the account, and a good password clears it.
+  sql("DELETE FROM api_rate WHERE key LIKE 'login-fail:%'");
+  for (let i = 0; i < 3; i++) {
+    await login(lockUser + '@example.com', 'still-wrong-' + i);
+  }
+  const lockId = userId(lockUser);
+  const failRow = sqlOne(`SELECT count FROM api_rate WHERE key = 'login-fail:user:${lockId}'`);
+  check('wrong passwords are counted for the account', Boolean(failRow) && Number(failRow.count) === 3, JSON.stringify(failRow));
+  const goodLogin = await login(lockUser + '@example.com');
+  check('good password works under the limit', goodLogin.status === 302 && goodLogin.location === '/home', `${goodLogin.status} ${goodLogin.location}`);
+  const clearedRow = sqlOne(`SELECT COUNT(*) AS n FROM api_rate WHERE key = 'login-fail:user:${lockId}'`);
+  check('good password clears the account count', Number(clearedRow.n) === 0, JSON.stringify(clearedRow));
+
+  // A wrong password for an unknown name counts for the address only.
+  const beforeIp = sqlOne("SELECT SUM(count) AS n FROM api_rate WHERE key LIKE 'login-fail:ip:%'");
+  const ghost = await login('nobody-' + RUN + '@example.com', 'wrong-pass');
+  const afterIp = sqlOne("SELECT SUM(count) AS n FROM api_rate WHERE key LIKE 'login-fail:ip:%'");
+  check('unknown name wrong password still answers 401', ghost.status === 401, String(ghost.status));
+  check(
+    'address failure count goes up',
+    Number(afterIp && afterIp.n ? afterIp.n : 0) > Number(beforeIp && beforeIp.n ? beforeIp.n : 0),
+    `${beforeIp && beforeIp.n} -> ${afterIp && afterIp.n}`
+  );
+
+  // Signup is counted per address and blocked after 10 new accounts in an hour.
+  sql("DELETE FROM api_rate WHERE key LIKE 'register:%'");
+  const regUser = 'reg' + RUN;
+  const reg1 = await register(regUser, regUser + '@example.com');
+  check('signup works under the limit', reg1.status === 302 && reg1.location === '/home', `${reg1.status} ${reg1.location}`);
+  const regRow = sqlOne("SELECT key, count FROM api_rate WHERE key LIKE 'register:ip:%'");
+  check('signup is counted for the address', Boolean(regRow) && Number(regRow.count) >= 1, JSON.stringify(regRow));
+  if (regRow) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const windowStart = nowSec - (nowSec % 3600);
+    const key = String(regRow.key).replace(/'/g, "''");
+    sql(`UPDATE api_rate SET count = 10, window_start = ${windowStart} WHERE key = '${key}'`);
+  }
+  const regUser2 = 'reg' + RUN + 'b';
+  const reg2 = await register(regUser2, regUser2 + '@example.com');
+  check(
+    'signup is blocked after the limit',
+    reg2.status === 429 && reg2.text.includes('Too many new accounts from this address.') && Number(reg2.retryAfter) > 0,
+    `${reg2.status} retry=${reg2.retryAfter} ${reg2.text.slice(0, 160)}`
+  );
+  const regCheck = sqlOne(`SELECT COUNT(*) AS n FROM users WHERE username = '${regUser2}'`);
+  check('blocked signup makes no account', Number(regCheck.n) === 0, JSON.stringify(regCheck));
+  sql("DELETE FROM api_rate WHERE key LIKE 'register:%'");
 
   console.log(`\n${pass} passed, ${fails.length} failed`);
   if (fails.length) {

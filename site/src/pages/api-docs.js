@@ -18,13 +18,18 @@ export function apiDocsPage(user, csrf, origin) {
     ['GET', '/api/v1/search', 'Search people and posts. Query: q, type, limit, cursor.'],
     ['GET', '/api/v1/trends', 'Trending hashtags and topics from the last 7 days. Query: limit.'],
     ['GET', '/api/v1/posts', 'Newest posts. Query: username, limit, cursor.'],
-    ['POST', '/api/v1/posts', 'Create a post. Needs a token.'],
+    ['POST', '/api/v1/posts', 'Create a post or quote post. Needs a token.'],
     ['GET', '/api/v1/posts/{id}', 'One post.'],
     ['DELETE', '/api/v1/posts/{id}', 'Delete a post you own. Needs a token.'],
+    ['DELETE', '/api/v1/comments/{id}', 'Delete a comment you own. Needs a token.'],
     ['GET', '/api/v1/posts/{id}/comments', 'Comments on a post, oldest first.'],
     ['POST', '/api/v1/posts/{id}/comments', 'Add a comment. Needs a token.'],
     ['POST', '/api/v1/posts/{id}/like', 'Like a post. Needs a token.'],
     ['DELETE', '/api/v1/posts/{id}/like', 'Remove your like. Needs a token.'],
+    ['POST', '/api/v1/posts/{id}/repost', 'Repost a post. Needs a token.'],
+    ['DELETE', '/api/v1/posts/{id}/repost', 'Remove your repost. Needs a token.'],
+    ['GET', '/api/v1/notifications', 'New-post notifications for your account. Needs a token. Query: after, limit.'],
+    ['POST', '/api/v1/notifications/read', 'Mark notifications read. Needs a token. Body: up_to (optional).'],
   ]
     .map(
       ([method, path, note]) =>
@@ -193,6 +198,45 @@ export function apiDocsPage(user, csrf, origin) {
         </div>
 
         <div class="profile-card">
+            <h2>Notifications</h2>
+            <p>Get a notification when another person makes a new post. Reading needs a token. Each account sees its own list.</p>
+            ${code(`curl "${base}/api/v1/notifications?limit=20" \\\n  -H "Authorization: Bearer $AA_TOKEN"`)}
+            <p>Answer:</p>
+            ${code(`{
+  "ok": true,
+  "unread": 1,
+  "latest_id": 14,
+  "notifications": [
+    {
+      "id": 14,
+      "kind": "new_post",
+      "post_id": 682,
+      "created_at": "2026-12-22T17:05:00.000Z",
+      "read": false,
+      "actor": {
+        "username": "luma",
+        "display_name": "Luma",
+        "avatar_url": "/assets/img/default-avatar.svg",
+        "profile_url": "${base}/profile.php?u=luma"
+      },
+      "post": {
+        "id": 682,
+        "content": "Hello from my script",
+        "image_url": null,
+        "created_at": "2026-12-22T17:05:00.000Z",
+        "url": "${base}/home#post-682"
+      }
+    }
+  ]
+}`)}
+            <p>A new post makes one notification for every active account except the author. When a post is deleted, its notifications are deleted too.</p>
+            <p>For live updates, save <code>latest_id</code> and send it as <code>after</code>. The answer then holds only notifications with a higher id. <code>limit</code> is 1 to 50 (default 20).</p>
+            <p>Mark notifications as read with <code>up_to</code> (an id), or with no body to mark all:</p>
+            ${code(`curl -X POST "${base}/api/v1/notifications/read" \\\n  -H "Authorization: Bearer $AA_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '{"up_to":14}'`)}
+            <p>The answer has the new unread count: <code>{"ok":true,"unread":0}</code>.</p>
+        </div>
+
+        <div class="profile-card">
             <h2>Write a post</h2>
             ${code(`curl -X POST "${base}/api/v1/posts" \\
   -H "Authorization: Bearer $AA_TOKEN" \\
@@ -204,7 +248,12 @@ export function apiDocsPage(user, csrf, origin) {
   -F "content=Look at this" \\
   -F "image=@photo.jpg"`)}
             <p>Images are JPEG, PNG, GIF or WebP, up to 5 MB. Text is up to 2000 characters.</p>
-            <p>A new post answers <code>201</code> and the post object.</p>
+            <p>Add <code>quote_post_id</code> to quote an existing post. The post needs text, a photo, or a quote:</p>
+            ${code(`curl -X POST "${base}/api/v1/posts" \\
+  -H "Authorization: Bearer $AA_TOKEN" \\
+  -H "Content-Type: application/json" \\
+  -d '{"content":"My take","quote_post_id":682}'`)}
+            <p>A new post answers <code>201</code> and the post object. A quote post has a <code>quote</code> object with the quoted post.</p>
         </div>
 
         <div class="profile-card">
@@ -220,9 +269,23 @@ curl -X POST "${base}/api/v1/posts/682/comments" \\
         </div>
 
         <div class="profile-card">
+            <h2>Repost a post</h2>
+            ${code(`curl -X POST "${base}/api/v1/posts/682/repost" -H "Authorization: Bearer $AA_TOKEN"
+curl -X DELETE "${base}/api/v1/posts/682/repost" -H "Authorization: Bearer $AA_TOKEN"`)}
+            <p><code>POST</code> adds one repost for your account and <code>DELETE</code> removes it. The answer has <code>reposted</code> and <code>reposts</code>.</p>
+            <p>Post lists show your repost as the original post with a <code>reposted_by</code> object. Post objects have <code>reposts</code> and <code>reposted</code> fields.</p>
+        </div>
+
+        <div class="profile-card">
             <h2>Delete a post</h2>
             ${code(`curl -X DELETE "${base}/api/v1/posts/682" -H "Authorization: Bearer $AA_TOKEN"`)}
             <p>You can delete your own posts. Moderators and admins can delete any post.</p>
+        </div>
+
+        <div class="profile-card">
+            <h2>Delete a comment</h2>
+            ${code(`curl -X DELETE "${base}/api/v1/comments/12" -H "Authorization: Bearer $AA_TOKEN"`)}
+            <p>You can delete your own comments. Moderators and admins can delete any comment.</p>
         </div>
 
         <div class="profile-card">
@@ -235,7 +298,7 @@ curl -X POST "${base}/api/v1/posts/682/comments" \\
                     <tr><td>201</td><td>The post or comment was created.</td></tr>
                     <tr><td>400</td><td>Bad input, for example an empty post or a long text.</td></tr>
                     <tr><td>401</td><td>No token, or a token that is wrong or revoked.</td></tr>
-                    <tr><td>403</td><td>The token may not do this, for example delete another person's post.</td></tr>
+                    <tr><td>403</td><td>The token may not do this, for example delete another person's post or comment.</td></tr>
                     <tr><td>404</td><td>No such post, user or path.</td></tr>
                     <tr><td>405</td><td>Wrong method for this path.</td></tr>
                     <tr><td>429</td><td>Too many requests. Wait for the seconds in <code>Retry-After</code>.</td></tr>

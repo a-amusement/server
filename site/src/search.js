@@ -1,5 +1,7 @@
 // Search queries shared by the search page and the public API.
 
+import { attachPostRefs } from './feed.js';
+
 const MAX_QUERY_LENGTH = 100;
 
 /** Collapse spaces and cap the length. */
@@ -25,9 +27,10 @@ export async function searchUsers(env, query, limit = 20) {
   const { results } = await env.DB.prepare(
     `SELECT id, username, display_name, bio, avatar_path, role, created_at
      FROM users
-     WHERE lower(username) LIKE lower(?) ESCAPE '!'
+     WHERE status <> 'terminated'
+       AND (lower(username) LIKE lower(?) ESCAPE '!'
         OR lower(display_name) LIKE lower(?) ESCAPE '!'
-        OR lower(bio) LIKE lower(?) ESCAPE '!'
+        OR lower(bio) LIKE lower(?) ESCAPE '!')
      ORDER BY CASE
        WHEN lower(username) = lower(?) THEN 0
        WHEN lower(username) LIKE lower(?) ESCAPE '!' THEN 1
@@ -59,14 +62,16 @@ export async function searchPosts(
   const pattern = `%${escapeLike(query)}%`;
   const params = [];
 
-  let viewerColumn = ', 0 AS liked';
+  let viewerColumn = ', 0 AS liked, 0 AS reposted';
   if (viewerId) {
     viewerColumn = `,
-      (SELECT COUNT(*) FROM likes lv WHERE lv.post_id = p.id AND lv.user_id = ?) AS liked`;
-    params.push(viewerId);
+      (SELECT COUNT(*) FROM likes lv WHERE lv.post_id = p.id AND lv.user_id = ?) AS liked,
+      (SELECT COUNT(*) FROM posts rv WHERE rv.repost_of_id = p.id AND rv.user_id = ?) AS reposted`;
+    params.push(viewerId, viewerId);
   }
 
   const where = [
+    'p.repost_of_id IS NULL',
     `(lower(p.content) LIKE lower(?) ESCAPE '!'
       OR lower(u.username) LIKE lower(?) ESCAPE '!'
       OR lower(u.display_name) LIKE lower(?) ESCAPE '!')`,
@@ -83,9 +88,11 @@ export async function searchPosts(
 
   const sql = `
     SELECT p.id, p.user_id, p.content, p.image_path, p.created_at, p.updated_at,
+           p.repost_of_id, p.quote_post_id,
            u.username, u.display_name, u.avatar_path, u.role,
            (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes,
-           (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments
+           (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments,
+           (SELECT COUNT(*) FROM posts rp WHERE rp.repost_of_id = p.id) AS reposts
            ${viewerColumn}
     FROM posts p
     JOIN users u ON u.id = p.user_id
@@ -96,14 +103,20 @@ export async function searchPosts(
     .bind(...params)
     .all();
 
-  return (results || []).map((post) => ({
+  const rows = (results || []).map((post) => ({
     ...post,
     id: Number(post.id),
     user_id: Number(post.user_id),
     likes: Number(post.likes),
     comments: Number(post.comments),
+    reposts: Number(post.reposts || 0),
     liked: Boolean(Number(post.liked)),
+    reposted: Boolean(Number(post.reposted)),
+    repost_of_id: post.repost_of_id ? Number(post.repost_of_id) : 0,
+    quote_post_id: post.quote_post_id ? Number(post.quote_post_id) : 0,
   }));
+  await attachPostRefs(env, rows, viewerId);
+  return rows;
 }
 
 export async function searchPostPage(

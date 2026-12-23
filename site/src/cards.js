@@ -36,7 +36,7 @@ export const DEFAULT_CARDS = [
   {
     icon: '🛡️',
     title: 'Moderators',
-    body: 'Admins and moderators can delete a post. The feed shows new posts first, with no ranking.',
+    body: 'Admins and moderators can delete posts and comments. Users can report content, and admins can suspend accounts. The feed shows new posts first, with no ranking.',
   },
 ];
 

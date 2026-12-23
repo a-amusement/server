@@ -6,6 +6,10 @@ uploads/*
 !uploads/.htaccess
 !uploads/.gitignore
 
+# Build and dependency output for the root Publish entry.
+/node_modules/
+/freebuff-sites-build/
+
 # Editor and OS noise
 .DS_Store
 *.swp

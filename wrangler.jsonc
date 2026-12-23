@@ -1,0 +1,21 @@
+{
+  // Root config for the Freebuff Sites Publish button. The Worker project is
+  // in site/; `npm run build` writes the bundled Worker to site/dist/worker.js.
+  // Local development still uses site/wrangler.jsonc.
+  "name": "a-amusement",
+  "main": "site/dist/worker.js",
+  "compatibility_date": "2025-01-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "a-amusement",
+      "database_id": "a-amusement"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "FILES",
+      "bucket_name": "a-amusement-files"
+    }
+  ]
+}

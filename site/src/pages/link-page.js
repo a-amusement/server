@@ -4,7 +4,7 @@ import { pageStart, pageEnd, appHeader } from '../layout.js';
 import { e } from '../util.js';
 import { csrfField } from '../auth.js';
 
-export function linkPage(fbUser, csrf, { error = '', username = '', viewer = null } = {}) {
+export function linkPage(fbUser, csrf, { error = '', username = '', viewer = null, signupClosed = false } = {}) {
   const fbName = (fbUser && fbUser.name ? String(fbUser.name) : '').trim();
   const fbEmail = (fbUser && fbUser.email ? String(fbUser.email) : '').trim();
   const who = fbName || 'your Freebuff account';
@@ -49,7 +49,10 @@ export function linkPage(fbUser, csrf, { error = '', username = '', viewer = nul
         <hr>
 
         <h2>Create a new a-amusement account</h2>
-        <form method="post" class="form-grid">
+        ${
+          signupClosed
+            ? '<p class="muted">Signups are closed for now. Please come back later.</p>'
+            : `<form method="post" class="form-grid">
             ${csrfField(csrf)}
             <input type="hidden" name="action" value="create">
             <label>
@@ -58,7 +61,8 @@ export function linkPage(fbUser, csrf, { error = '', username = '', viewer = nul
             </label>
             <button type="submit" class="btn btn-ghost">Create and link</button>
         </form>
-        <p class="muted">A new account made this way signs in with Freebuff only. It has no password of its own.</p>
+        <p class="muted">A new account made this way signs in with Freebuff only. It has no password of its own.</p>`
+        }
     </div>
 </main>
 ` +

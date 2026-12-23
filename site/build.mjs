@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 await mkdir('src/scripts', { recursive: true });
 await copyFile('../assets/js/app.js', 'src/scripts/app.js.txt');
 await copyFile('../assets/js/theme.js', 'src/scripts/theme.js.txt');
+await copyFile('../assets/js/sw.js', 'src/scripts/sw.js.txt');
 
 const outfile = 'dist/worker.js';
 

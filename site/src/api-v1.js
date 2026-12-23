@@ -3,10 +3,11 @@
 // The same code serves preview and production. See pages/api-docs.js.
 
 import { nowIso, avatarUrl, postImageUrl } from './util.js';
-import { fetchPosts, postCursor } from './feed.js';
+import { fetchPosts, postCursor, attachPostRefs, deletePostTree, resolvePostTarget } from './feed.js';
 import { saveUpload } from './uploads.js';
 import { cleanQuery, queryLength, searchUsers, searchPostPage } from './search.js';
 import { getTrends, TREND_WINDOW_DAYS } from './trends.js';
+import { notifyNewPost, listNotifications, unreadCount } from './notifications.js';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -58,7 +59,7 @@ export async function userForToken(env, request) {
             u.avatar_path, u.role, u.created_at
      FROM api_tokens t
      JOIN users u ON u.id = t.user_id
-     WHERE t.token_hash = ?`
+     WHERE t.token_hash = ? AND u.status = 'active'`
   )
     .bind(hash)
     .first();
@@ -99,7 +100,19 @@ function publicUser(user, base, extra = {}) {
   };
 }
 
-function publicPost(post, base) {
+function publicPost(post, base, depth = 0) {
+  if (post.repost_of && depth === 0) {
+    return {
+      ...publicPost(post.repost_of, base, 1),
+      reposted_by: {
+        username: post.username,
+        display_name: post.display_name || post.username,
+        avatar_url: avatarUrl({ avatar_path: post.avatar_path }),
+        profile_url: `${base}/profile.php?u=${encodeURIComponent(post.username)}`,
+      },
+      reposted_at: post.created_at,
+    };
+  }
   return {
     id: post.id,
     content: post.content,
@@ -114,7 +127,10 @@ function publicPost(post, base) {
     },
     likes: post.likes,
     comments: post.comments,
-    liked: post.liked,
+    liked: Boolean(post.liked),
+    reposts: Number(post.reposts || 0),
+    reposted: Boolean(post.reposted),
+    quote: depth < 1 && post.quote ? publicPost(post.quote, base, depth + 1) : null,
   };
 }
 
@@ -138,24 +154,44 @@ async function readInput(request) {
   return { fields: null, text: (name) => String(data[name] === undefined ? '' : data[name]).trim() };
 }
 
-async function findPost(env, postId) {
+async function findPost(env, postId, viewerId = null) {
   const row = await env.DB.prepare(
     `SELECT p.id, p.user_id, p.content, p.image_path, p.created_at, p.updated_at,
+            p.repost_of_id, p.quote_post_id,
             u.username, u.display_name, u.avatar_path,
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes,
-            (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments
+            (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments,
+            (SELECT COUNT(*) FROM posts rp WHERE rp.repost_of_id = p.id) AS reposts
      FROM posts p JOIN users u ON u.id = p.user_id WHERE p.id = ?`
   )
     .bind(postId)
     .first();
   if (!row) return null;
-  return {
+  const post = {
     ...row,
     id: Number(row.id),
     user_id: Number(row.user_id),
     likes: Number(row.likes),
     comments: Number(row.comments),
+    reposts: Number(row.reposts),
+    liked: false,
+    reposted: false,
+    repost_of_id: row.repost_of_id ? Number(row.repost_of_id) : 0,
+    quote_post_id: row.quote_post_id ? Number(row.quote_post_id) : 0,
   };
+  await attachPostRefs(env, [post], viewerId);
+  if (viewerId) {
+    const actionId = post.repost_of_id || post.id;
+    const likeRow = await env.DB.prepare('SELECT 1 AS yes FROM likes WHERE post_id = ? AND user_id = ?')
+      .bind(actionId, viewerId)
+      .first();
+    const repostRow = await env.DB.prepare('SELECT 1 AS yes FROM posts WHERE repost_of_id = ? AND user_id = ?')
+      .bind(actionId, viewerId)
+      .first();
+    post.liked = Boolean(likeRow);
+    post.reposted = Boolean(repostRow);
+  }
+  return post;
 }
 
 function parsePostId(raw) {
@@ -175,7 +211,7 @@ function decodeCursor(value) {
 
 async function userByName(env, username) {
   return env.DB.prepare(
-    'SELECT id, username, display_name, bio, avatar_path, role, created_at FROM users WHERE lower(username) = lower(?)'
+    "SELECT id, username, display_name, bio, avatar_path, role, created_at FROM users WHERE lower(username) = lower(?) AND status <> 'terminated'"
   )
     .bind(username)
     .first();
@@ -402,8 +438,16 @@ async function routeApiV1(request, env, url, who) {
       const content = input.text('content');
       const file = input.fields ? input.fields.get('image') : null;
       const hasImage = file instanceof File && file.size > 0;
+      const quoteField = input.text('quote_post_id');
+      let quotePostId = 0;
+      if (quoteField !== '') {
+        const quoteRaw = parsePostId(quoteField);
+        if (!quoteRaw) return fail('Invalid quoted post.', 400, 'invalid_request');
+        quotePostId = await resolvePostTarget(env, quoteRaw);
+        if (!quotePostId) return fail('Quoted post not found.', 404, 'not_found');
+      }
 
-      if (content === '' && !hasImage) return fail('Add text or a photo.', 400, 'invalid_request');
+      if (content === '' && !hasImage && !quotePostId) return fail('Add text or a photo.', 400, 'invalid_request');
       if ([...content].length > 2000) return fail('Post is too long (max 2000 characters).', 400, 'invalid_request');
 
       let imagePath = '';
@@ -417,13 +461,14 @@ async function routeApiV1(request, env, url, who) {
 
       const created = nowIso();
       const row = await env.DB.prepare(
-        'INSERT INTO posts (user_id, content, image_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?) RETURNING id'
+        'INSERT INTO posts (user_id, content, image_path, quote_post_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id'
       )
-        .bind(who.user.id, content, imagePath, created, created)
+        .bind(who.user.id, content, imagePath, quotePostId || null, created, created)
         .first();
 
-      const post = await findPost(env, Number(row.id));
-      return reply({ ok: true, post: publicPost({ ...post, liked: false }, base) }, 201);
+      await notifyNewPost(env, who.user.id, Number(row.id));
+      const post = await findPost(env, Number(row.id), who.user.id);
+      return reply({ ok: true, post: publicPost(post, base) }, 201);
     }
 
     return fail('Method not allowed.', 405, 'method_not_allowed');
@@ -433,20 +478,13 @@ async function routeApiV1(request, env, url, who) {
   if (parts.length >= 2 && parts[0] === 'posts') {
     const postId = parsePostId(parts[1]);
     if (!postId) return fail('Invalid post id.', 400, 'invalid_request');
-    const post = await findPost(env, postId);
+    const post = await findPost(env, postId, who ? who.user.id : null);
     if (!post) return fail('Post not found.', 404, 'not_found');
-
-    const liked = who
-      ? Boolean(
-          await env.DB.prepare('SELECT 1 AS yes FROM likes WHERE post_id = ? AND user_id = ?')
-            .bind(postId, who.user.id)
-            .first()
-        )
-      : false;
+    const actionId = Number(post.repost_of_id) || postId;
 
     // GET or DELETE /api/v1/posts/<id>
     if (parts.length === 2) {
-      if (method === 'GET') return reply({ ok: true, post: publicPost({ ...post, liked }, base) });
+      if (method === 'GET') return reply({ ok: true, post: publicPost(post, base) });
 
       if (method === 'DELETE') {
         if (!who) return fail('Authentication required. Send a token in the Authorization header.', 401, 'unauthorized');
@@ -454,7 +492,7 @@ async function routeApiV1(request, env, url, who) {
         if (post.user_id !== who.user.id && !moderator) {
           return fail('You can only delete your own posts.', 403, 'forbidden');
         }
-        await env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(postId).run();
+        await deletePostTree(env, postId, who.user.id);
         return reply({ ok: true, deleted: true, id: postId });
       }
 
@@ -465,7 +503,7 @@ async function routeApiV1(request, env, url, who) {
     if (parts.length === 3 && parts[2] === 'like') {
       if (!who) return fail('Authentication required. Send a token in the Authorization header.', 401, 'unauthorized');
       const existing = await env.DB.prepare('SELECT id FROM likes WHERE post_id = ? AND user_id = ?')
-        .bind(postId, who.user.id)
+        .bind(actionId, who.user.id)
         .first();
 
       let isLiked;
@@ -474,7 +512,7 @@ async function routeApiV1(request, env, url, who) {
           isLiked = true;
         } else {
           await env.DB.prepare('INSERT INTO likes (post_id, user_id, created_at) VALUES (?, ?, ?)')
-            .bind(postId, who.user.id, nowIso())
+            .bind(actionId, who.user.id, nowIso())
             .run();
           isLiked = true;
         }
@@ -487,8 +525,41 @@ async function routeApiV1(request, env, url, who) {
         return fail('Method not allowed.', 405, 'method_not_allowed');
       }
 
-      const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM likes WHERE post_id = ?').bind(postId).first();
+      const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM likes WHERE post_id = ?').bind(actionId).first();
       return reply({ ok: true, liked: isLiked, likes: Number(count.n) });
+    }
+
+    // /api/v1/posts/<id>/repost
+    if (parts.length === 3 && parts[2] === 'repost') {
+      if (!who) return fail('Authentication required. Send a token in the Authorization header.', 401, 'unauthorized');
+      const targetId = await resolvePostTarget(env, postId);
+      if (!targetId) return fail('Post not found.', 404, 'not_found');
+      const existing = await env.DB.prepare('SELECT id FROM posts WHERE user_id = ? AND repost_of_id = ?')
+        .bind(who.user.id, targetId)
+        .first();
+      let reposted;
+      if (method === 'POST') {
+        if (!existing) {
+          const created = nowIso();
+          await env.DB.prepare(
+            'INSERT INTO posts (user_id, repost_of_id, created_at, updated_at) VALUES (?, ?, ?, ?)'
+          )
+            .bind(who.user.id, targetId, created, created)
+            .run();
+        }
+        reposted = true;
+      } else if (method === 'DELETE') {
+        if (existing) {
+          await env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(existing.id).run();
+        }
+        reposted = false;
+      } else {
+        return fail('Method not allowed.', 405, 'method_not_allowed');
+      }
+      const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM posts WHERE repost_of_id = ?')
+        .bind(targetId)
+        .first();
+      return reply({ ok: true, post_id: targetId, reposted, reposts: Number(count.n) });
     }
 
     // /api/v1/posts/<id>/comments
@@ -499,7 +570,7 @@ async function routeApiV1(request, env, url, who) {
            FROM comments c JOIN users u ON u.id = c.user_id
            WHERE c.post_id = ? ORDER BY c.created_at ASC`
         )
-          .bind(postId)
+          .bind(actionId)
           .all();
         return reply({
           ok: true,
@@ -528,7 +599,7 @@ async function routeApiV1(request, env, url, who) {
         const row = await env.DB.prepare(
           'INSERT INTO comments (post_id, user_id, content, created_at) VALUES (?, ?, ?, ?) RETURNING id'
         )
-          .bind(postId, who.user.id, content, created)
+          .bind(actionId, who.user.id, content, created)
           .first();
 
         return reply(
@@ -552,6 +623,87 @@ async function routeApiV1(request, env, url, who) {
 
       return fail('Method not allowed.', 405, 'method_not_allowed');
     }
+  }
+
+  // GET /api/v1/notifications
+  if (parts.length === 1 && parts[0] === 'notifications') {
+    if (method !== 'GET') return fail('Method not allowed.', 405, 'method_not_allowed');
+    if (!who) return fail('Authentication required. Send a token in the Authorization header.', 401, 'unauthorized');
+    const limitRaw = Number(url.searchParams.get('limit') || 20);
+    const limit = Math.max(1, Math.min(50, Number.isFinite(limitRaw) ? Math.trunc(limitRaw) : 20));
+    const afterRaw = Number(url.searchParams.get('after') || 0);
+    const after = Number.isFinite(afterRaw) && afterRaw > 0 ? Math.trunc(afterRaw) : 0;
+    const list = await listNotifications(env, who.user.id, { after, limit });
+    return reply({
+      ok: true,
+      unread: await unreadCount(env, who.user.id),
+      latest_id: list.latest_id,
+      notifications: list.notifications.map((row) => {
+        const postId = Number(row.post_id);
+        return {
+          id: Number(row.id),
+          kind: row.kind,
+          post_id: postId,
+          created_at: row.created_at,
+          read: Boolean(row.read_at),
+          actor: {
+            username: row.username,
+            display_name: row.display_name || row.username,
+            avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
+            profile_url: `${base}/profile.php?u=${encodeURIComponent(row.username)}`,
+          },
+          post: {
+            id: postId,
+            content: row.content || '',
+            image_url: row.image_path ? `${base}${postImageUrl(row.image_path)}` : null,
+            created_at: row.post_created_at,
+            url: `${base}/home#post-${postId}`,
+          },
+        };
+      }),
+    });
+  }
+
+  // POST /api/v1/notifications/read
+  if (parts.length === 2 && parts[0] === 'notifications' && parts[1] === 'read') {
+    if (method !== 'POST') return fail('Method not allowed.', 405, 'method_not_allowed');
+    if (!who) return fail('Authentication required. Send a token in the Authorization header.', 401, 'unauthorized');
+    const input = await readInput(request);
+    const upTo = Number(input.text('up_to') || 0);
+    const now = nowIso();
+    if (upTo > 0) {
+      await env.DB.prepare('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL AND id <= ?')
+        .bind(now, who.user.id, Math.trunc(upTo))
+        .run();
+    } else {
+      await env.DB.prepare('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL')
+        .bind(now, who.user.id)
+        .run();
+    }
+    return reply({ ok: true, unread: await unreadCount(env, who.user.id) });
+  }
+
+  // DELETE /api/v1/comments/<id>
+  if (parts.length === 2 && parts[0] === 'comments') {
+    const commentId = parsePostId(parts[1]);
+    if (!commentId) return fail('Invalid comment id.', 400, 'invalid_request');
+    const comment = await env.DB.prepare('SELECT id, post_id, user_id FROM comments WHERE id = ?')
+      .bind(commentId)
+      .first();
+    if (!comment) return fail('Comment not found.', 404, 'not_found');
+    if (method !== 'DELETE') return fail('Method not allowed.', 405, 'method_not_allowed');
+    if (!who) return fail('Authentication required. Send a token in the Authorization header.', 401, 'unauthorized');
+    const moderator = who.user.role === 'admin' || who.user.role === 'moderator';
+    if (Number(comment.user_id) !== who.user.id && !moderator) {
+      return fail('You can only delete your own comments.', 403, 'forbidden');
+    }
+    await env.DB.prepare(
+      "UPDATE reports SET status = 'closed', resolved_by = ?, resolved_at = ? WHERE status = 'open' AND comment_id = ?"
+    )
+      .bind(who.user.id, nowIso(), commentId)
+      .run();
+    await env.DB.prepare('DELETE FROM comments WHERE id = ?').bind(commentId).run();
+    return reply({ ok: true, deleted: true, id: commentId });
   }
 
   return fail('Not found.', 404, 'not_found');

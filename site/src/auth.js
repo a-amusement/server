@@ -97,11 +97,19 @@ export async function loadSession(request, env, url) {
       session.id = row.id;
       session.csrf = row.csrf;
       if (row.user_id) {
-        session.user = await env.DB.prepare(
-          'SELECT id, username, email, display_name, bio, avatar_path, role, theme, created_at FROM users WHERE id = ?'
+        const user = await env.DB.prepare(
+          'SELECT id, username, email, display_name, bio, avatar_path, role, status, theme, created_at FROM users WHERE id = ?'
         )
           .bind(row.user_id)
           .first();
+        if (user && user.status && user.status !== 'active') {
+          // Suspended and terminated accounts are signed out at once.
+          await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sid).run();
+          session.id = '';
+          session.csrf = '';
+        } else {
+          session.user = user || null;
+        }
       }
     } else if (row) {
       await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sid).run();

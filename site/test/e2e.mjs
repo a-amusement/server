@@ -74,6 +74,29 @@ async function makePost(token, content, withImage = false) {
   return req('/api/posts.php', { method: 'POST', headers: { 'X-CSRF-Token': token }, body: form });
 }
 
+async function login(email, password = 'secret123') {
+  jar.clear();
+  const page = await req('/login.php');
+  const form = new URLSearchParams({ email, password, _csrf: csrf(page.text) });
+  return req('/login.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: form.toString(),
+  });
+}
+
+async function createToken() {
+  const page = await req('/settings.php');
+  const form = new URLSearchParams({ action: 'create_token', name: 'e2e-notify', _csrf: csrf(page.text) });
+  const res = await req('/settings.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: form.toString(),
+  });
+  const m = res.text.match(/<pre class="api-code"><code>(aa_[0-9a-f]+)<\/code><\/pre>/);
+  return m ? m[1] : '';
+}
+
 async function main() {
   // Unique names, so the test can run again against the same database.
   const RUN = Date.now().toString(36).slice(-5);
@@ -236,6 +259,209 @@ async function main() {
 
   const guestPost = await req('/api/posts.php', { method: 'POST', body: new FormData() });
   check('guest cannot post', guestPost.status === 401, String(guestPost.status));
+
+  // --- Service worker ---
+  const sw = await req('/sw.js');
+  check('service worker is served from the root', sw.status === 200 && /javascript/.test(sw.type || ''), `${sw.status} ${sw.type}`);
+  check('service worker handles push and clicks', sw.text.includes("addEventListener('push'") && sw.text.includes("addEventListener('notificationclick'") && sw.text.includes('showNotification'));
+
+  // --- Notifications for new posts ---
+  const guestNotifs = await req('/api/notifications.php');
+  check('guest notifications api is 401', guestNotifs.status === 401, String(guestNotifs.status));
+
+  const aliceLogin2 = await login(ALICE + '@example.com');
+  check('alice can log in again', aliceLogin2.status === 302, `${aliceLogin2.status} ${aliceLogin2.location}`);
+  const aliceHome2 = await req('/home');
+  check('bell is shown to signed-in users', aliceHome2.text.includes('notif-bell'));
+  const aliceToken2 = csrf(aliceHome2.text);
+  const notifyPost = await makePost(aliceToken2, 'notification target post from alice');
+  const notifyPostId = JSON.parse(notifyPost.text).post_id;
+  check('notification target post is created', notifyPost.status === 200 && notifyPostId > 0, notifyPost.text.slice(0, 120));
+
+  const aliceNotifs = JSON.parse((await req('/api/notifications.php')).text);
+  const ownNotif = (aliceNotifs.notifications || []).find((n) => n.post_id === notifyPostId);
+  check('author gets no notification for own post', !ownNotif, JSON.stringify(ownNotif || {}));
+  check('author sees unread notifications from other people', aliceNotifs.unread >= 1, String(aliceNotifs.unread));
+
+  await login(BOB + '@example.com');
+  const bobHome2 = await req('/home');
+  const bobToken2 = csrf(bobHome2.text);
+  const bobNotifs = JSON.parse((await req('/api/notifications.php')).text);
+  const bobNotif = (bobNotifs.notifications || []).find((n) => n.post_id === notifyPostId);
+  check('other user gets a notification for the new post', Boolean(bobNotif) && bobNotif.kind === 'new_post' && bobNotif.read === false, JSON.stringify(bobNotif || bobNotifs).slice(0, 300));
+  check('notification names the author and post', Boolean(bobNotif) && bobNotif.actor.username === ALICE && bobNotif.post.content === 'notification target post from alice' && bobNotif.post.url === `/home#post-${notifyPostId}`, JSON.stringify(bobNotif || {}).slice(0, 300));
+  check('notification list has an unread count and latest id', bobNotifs.unread >= 1 && bobNotifs.latest_id >= (bobNotif ? bobNotif.id : 0), `${bobNotifs.unread} ${bobNotifs.latest_id}`);
+
+  const markRes = await req('/api/notifications.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': bobToken2 },
+    body: JSON.stringify({ action: 'mark_read', id: bobNotif ? bobNotif.id : 0 }),
+  });
+  const markJson = JSON.parse(markRes.text);
+  check('notification can be marked read', markRes.status === 200 && markJson.ok === true && markJson.unread === 0, markRes.text.slice(0, 120));
+  const afterRead = JSON.parse((await req('/api/notifications.php')).text);
+  check('read flag is saved', (afterRead.notifications || []).some((n) => n.id === (bobNotif ? bobNotif.id : -1) && n.read === true), JSON.stringify(afterRead).slice(0, 200));
+  const noCsrfMark = await req('/api/notifications.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'mark_all' }),
+  });
+  check('mark read without csrf is 419', noCsrfMark.status === 419, String(noCsrfMark.status));
+
+  const bobApiToken = await createToken();
+  check('bob made an api token', bobApiToken.startsWith('aa_'), bobApiToken.slice(0, 5));
+  const v1NoAuth = await req('/api/v1/notifications');
+  check('api v1 notifications need a token', v1NoAuth.status === 401, String(v1NoAuth.status));
+  const v1List = await req('/api/v1/notifications?limit=5', { headers: { Authorization: 'Bearer ' + bobApiToken } });
+  const v1Json = JSON.parse(v1List.text);
+  const v1Notif = (v1Json.notifications || []).find((n) => n.post_id === notifyPostId);
+  check('api v1 returns notifications', v1List.status === 200 && v1Json.ok === true && Boolean(v1Notif) && v1Notif.id === (bobNotif ? bobNotif.id : -1) && v1Notif.read === true, v1List.text.slice(0, 300));
+  check('api v1 notification has absolute urls', Boolean(v1Notif) && v1Notif.post.url.endsWith(`/home#post-${notifyPostId}`) && v1Notif.actor.profile_url.endsWith(`/profile.php?u=${ALICE}`), JSON.stringify(v1Notif || {}).slice(0, 300));
+
+  const aliceLogin3 = await login(ALICE + '@example.com');
+  check('alice can log in for the second post', aliceLogin3.status === 302, String(aliceLogin3.status));
+  const aliceHome3 = await req('/home');
+  const aliceToken3 = csrf(aliceHome3.text);
+  const secondPost = await makePost(aliceToken3, 'second notification post from alice');
+  const secondPostId = JSON.parse(secondPost.text).post_id;
+  check('second notification post is created', secondPost.status === 200 && secondPostId > 0, secondPost.text.slice(0, 120));
+
+  const v1After = await req(`/api/v1/notifications?after=${v1Json.latest_id}`, { headers: { Authorization: 'Bearer ' + bobApiToken } });
+  const afterJson = JSON.parse(v1After.text);
+  check('api v1 after returns only newer notifications', v1After.status === 200 && (afterJson.notifications || []).length === 1 && afterJson.notifications[0].post_id === secondPostId && afterJson.notifications[0].id > v1Json.latest_id, v1After.text.slice(0, 300));
+  check('api v1 reports one unread', afterJson.unread === 1, String(afterJson.unread));
+  const newId = afterJson.notifications && afterJson.notifications[0] ? afterJson.notifications[0].id : 0;
+  const v1Read = await req('/api/v1/notifications/read', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + bobApiToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ up_to: newId }),
+  });
+  const v1ReadJson = JSON.parse(v1Read.text);
+  check('api v1 can mark notifications read', v1Read.status === 200 && v1ReadJson.ok === true && v1ReadJson.unread === 0, v1Read.text.slice(0, 120));
+  const v1AfterRead = JSON.parse((await req('/api/v1/notifications?after=' + newId, { headers: { Authorization: 'Bearer ' + bobApiToken } })).text);
+  check('api v1 after on the newest id is empty', (v1AfterRead.notifications || []).length === 0 && v1AfterRead.latest_id === newId, JSON.stringify(v1AfterRead).slice(0, 200));
+
+  const delNotifyPost = await req('/api/delete-post.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': aliceToken3 },
+    body: JSON.stringify({ post_id: secondPostId }),
+  });
+  check('alice can delete the notification post', delNotifyPost.status === 200, delNotifyPost.text.slice(0, 120));
+  const v1AfterDelete = JSON.parse((await req('/api/v1/notifications?limit=50', { headers: { Authorization: 'Bearer ' + bobApiToken } })).text);
+  check('deleted post removes its notifications', !(v1AfterDelete.notifications || []).some((n) => n.post_id === secondPostId), JSON.stringify(v1AfterDelete.notifications || []).slice(0, 200));
+
+  // --- Reposts and quote posts ---
+  await login(ALICE + '@example.com');
+  const rh = await req('/home');
+  const rToken = csrf(rh.text);
+  const srcRes = await makePost(rToken, 'quote source text for reposts');
+  const srcId = JSON.parse(srcRes.text).post_id;
+  check('quote source post is created', srcRes.status === 200 && srcId > 0, srcRes.text.slice(0, 120));
+
+  const quoteOnlyForm = new FormData();
+  quoteOnlyForm.set('quote_post_id', String(srcId));
+  const quoteOnlyRes = await req('/api/posts.php', { method: 'POST', headers: { 'X-CSRF-Token': rToken }, body: quoteOnlyForm });
+  const quoteOnlyJson = JSON.parse(quoteOnlyRes.text);
+  check('post that only quotes is created', quoteOnlyRes.status === 200 && quoteOnlyJson.post_id > 0, quoteOnlyRes.text.slice(0, 120));
+
+  const quoteWithForm = new FormData();
+  quoteWithForm.set('content', 'my quote take');
+  quoteWithForm.set('quote_post_id', String(srcId));
+  const quoteWithRes = await req('/api/posts.php', { method: 'POST', headers: { 'X-CSRF-Token': rToken }, body: quoteWithForm });
+  const quoteWithJson = JSON.parse(quoteWithRes.text);
+  check('quote post with text is created', quoteWithRes.status === 200 && quoteWithJson.post_id > 0, quoteWithRes.text.slice(0, 120));
+
+  const badQuoteForm = new FormData();
+  badQuoteForm.set('content', 'bad quote');
+  badQuoteForm.set('quote_post_id', '99999999');
+  const badQuoteRes = await req('/api/posts.php', { method: 'POST', headers: { 'X-CSRF-Token': rToken }, body: badQuoteForm });
+  check('quote of a missing post is rejected', badQuoteRes.status === 404, badQuoteRes.text.slice(0, 120));
+
+  const quoteHome = await req('/home?quote=' + srcId);
+  check('home shows the composer quote preview', quoteHome.status === 200 && quoteHome.text.includes('id="compose-quote"') && quoteHome.text.includes(`name="quote_post_id" value="${srcId}"`) && quoteHome.text.includes('quote source text for reposts'), quoteHome.text.slice(0, 200));
+
+  const feedQuotesHtml = JSON.parse((await req('/api/feed.php')).text).html || '';
+  check('feed renders quote cards', feedQuotesHtml.includes('class="quote-card"') && feedQuotesHtml.includes('my quote take') && feedQuotesHtml.includes('quote source text for reposts'), feedQuotesHtml.slice(0, 200));
+
+  const quoteSearch = await req('/search?q=' + encodeURIComponent('my quote take'));
+  check('search finds a quote post and keeps its quote', quoteSearch.status === 200 && quoteSearch.text.includes('class="quote-card"'), quoteSearch.text.slice(0, 200));
+
+  await login(BOB + '@example.com');
+  const bobRHome = await req('/home');
+  const bobRToken = csrf(bobRHome.text);
+  check('post card has repost and quote buttons', bobRHome.text.includes('class="action-btn repost-btn') && bobRHome.text.includes('href="/home?quote=' + srcId + '"'), bobRHome.text.slice(0, 200));
+
+  const noCsrfRepost = await req('/api/repost.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ post_id: srcId }) });
+  check('repost without csrf is 419', noCsrfRepost.status === 419, String(noCsrfRepost.status));
+
+  const repost1 = await req('/api/repost.php', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': bobRToken }, body: JSON.stringify({ post_id: srcId }) });
+  const repost1Json = JSON.parse(repost1.text);
+  check('repost works', repost1.status === 200 && repost1Json.reposted === true && repost1Json.reposts === 1, repost1.text.slice(0, 120));
+
+  const feedRepostHtml = JSON.parse((await req('/api/feed.php')).text).html || '';
+  check('feed shows the repost with the original post', feedRepostHtml.includes('class="repost-note"') && feedRepostHtml.includes('quote source text for reposts'), feedRepostHtml.slice(0, 200));
+  const bobProfile = await req('/profile.php?u=' + BOB);
+  check('repost shows on the reposter profile', bobProfile.status === 200 && bobProfile.text.includes('class="repost-note"') && bobProfile.text.includes('quote source text for reposts'), bobProfile.text.slice(0, 200));
+
+  const repostMissing = await req('/api/repost.php', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': bobRToken }, body: JSON.stringify({ post_id: 99999999 }) });
+  check('repost of a missing post is 404', repostMissing.status === 404, String(repostMissing.status));
+
+  const repost2 = await req('/api/repost.php', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': bobRToken }, body: JSON.stringify({ post_id: srcId }) });
+  const repost2Json = JSON.parse(repost2.text);
+  check('repost again removes it', repost2.status === 200 && repost2Json.reposted === false && repost2Json.reposts === 0, repost2.text.slice(0, 120));
+
+  jar.clear();
+  const guestRepost = await req('/api/repost.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ post_id: srcId }) });
+  check('guest cannot repost', guestRepost.status === 401, String(guestRepost.status));
+
+  const v1Repost = await req(`/api/v1/posts/${srcId}/repost`, { method: 'POST', headers: { Authorization: 'Bearer ' + bobApiToken } });
+  const v1RepostJson = JSON.parse(v1Repost.text);
+  check('api v1 repost works', v1Repost.status === 200 && v1RepostJson.reposted === true && v1RepostJson.reposts === 1, v1Repost.text.slice(0, 120));
+  const v1ListRepost = JSON.parse((await req('/api/v1/posts?limit=100', { headers: { Authorization: 'Bearer ' + bobApiToken } })).text);
+  check('api v1 lists a repost with reposted_by', (v1ListRepost.posts || []).some((p) => p.id === srcId && p.reposted_by && p.reposted_by.username === BOB), JSON.stringify(v1ListRepost.posts || []).slice(0, 300));
+  const v1UnRepost = await req(`/api/v1/posts/${srcId}/repost`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + bobApiToken } });
+  check('api v1 removes a repost', v1UnRepost.status === 200 && JSON.parse(v1UnRepost.text).reposted === false, v1UnRepost.text.slice(0, 120));
+  const v1Quote = await req('/api/v1/posts', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + bobApiToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content: 'api v1 quote', quote_post_id: srcId }),
+  });
+  const v1QuoteJson = JSON.parse(v1Quote.text);
+  check('api v1 creates a quote post', v1Quote.status === 201 && v1QuoteJson.post && v1QuoteJson.post.quote && v1QuoteJson.post.quote.id === srcId, v1Quote.text.slice(0, 200));
+
+  await login(ALICE + '@example.com');
+  const cleanHome = await req('/home');
+  const cleanToken = csrf(cleanHome.text);
+  const tempSrcRes = await makePost(cleanToken, 'temp source for delete');
+  const tempSrcId = JSON.parse(tempSrcRes.text).post_id;
+  const tempQuoteForm = new FormData();
+  tempQuoteForm.set('content', 'temp quote stays');
+  tempQuoteForm.set('quote_post_id', String(tempSrcId));
+  const tempQuoteRes = await req('/api/posts.php', { method: 'POST', headers: { 'X-CSRF-Token': cleanToken }, body: tempQuoteForm });
+  const tempQuoteId = JSON.parse(tempQuoteRes.text).post_id;
+  await login(BOB + '@example.com');
+  const bobCleanHome = await req('/home');
+  const tempRepost = await req('/api/repost.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf(bobCleanHome.text) },
+    body: JSON.stringify({ post_id: tempSrcId }),
+  });
+  check('temp repost is made', tempRepost.status === 200 && JSON.parse(tempRepost.text).reposted === true, tempRepost.text.slice(0, 120));
+  await login(ALICE + '@example.com');
+  const aliceCleanHome = await req('/home');
+  const deleteSrc = await req('/api/delete-post.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf(aliceCleanHome.text) },
+    body: JSON.stringify({ post_id: tempSrcId }),
+  });
+  check('source post with repost and quote deletes', deleteSrc.status === 200, deleteSrc.text.slice(0, 120));
+  const feedAfterTreeHtml = JSON.parse((await req('/api/feed.php')).text).html || '';
+  check('deleted post and its reposts leave the feed', !feedAfterTreeHtml.includes('temp source for delete') && !feedAfterTreeHtml.includes(`data-post-id="${tempSrcId}"`), feedAfterTreeHtml.slice(0, 200));
+  check('quote post stays after the quoted post is deleted', feedAfterTreeHtml.includes('temp quote stays') && feedAfterTreeHtml.includes(`data-post-id="${tempQuoteId}"`), feedAfterTreeHtml.slice(0, 200));
+  const keptQuoteArticle = (
+    feedAfterTreeHtml.split('<article class="post-card"').find((part) => part.startsWith(` data-post-id="${tempQuoteId}"`)) || ''
+  ).split('</article>')[0];
+  check('quote box is gone from the kept quote post', keptQuoteArticle.includes('temp quote stays') && !keptQuoteArticle.includes('class="quote-card"') && !keptQuoteArticle.includes('temp source for delete'), keptQuoteArticle.slice(0, 300));
 
   console.log(`\n${pass} passed, ${fails.length} failed`);
   if (fails.length) {

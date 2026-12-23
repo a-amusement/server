@@ -1,6 +1,6 @@
 // Feed queries and the post card markup, the same behaviour as the PHP version.
 
-import { e, timeAgo, avatarHtml, postImageUrl } from './util.js';
+import { e, timeAgo, avatarHtml, postImageUrl, nowIso } from './util.js';
 import { isModerator } from './auth.js';
 import { linkifyContent } from './trends.js';
 
@@ -12,8 +12,140 @@ const REPLY_ICON =
 const HEART_ICON =
   '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>';
 
+const REPOST_ICON =
+  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>';
+
+const QUOTE_ICON =
+  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+
 const TRASH_ICON =
   '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5"/><path d="M14 11v5"/></svg>';
+
+const FLAG_ICON =
+  '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V4"/><path d="M4 4h13l-2.5 4.5L17 13H4"/></svg>';
+
+function mapPostRow(post) {
+  return {
+    ...post,
+    id: Number(post.id),
+    user_id: Number(post.user_id),
+    likes: Number(post.likes),
+    comments: Number(post.comments),
+    reposts: Number(post.reposts || 0),
+    liked: Boolean(Number(post.liked)),
+    reposted: Boolean(Number(post.reposted || 0)),
+    repost_of_id: post.repost_of_id ? Number(post.repost_of_id) : 0,
+    quote_post_id: post.quote_post_id ? Number(post.quote_post_id) : 0,
+  };
+}
+
+function viewerColumns(viewerId, params) {
+  if (!viewerId) return ', 0 AS liked, 0 AS reposted';
+  params.push(viewerId, viewerId);
+  return `,
+      (SELECT COUNT(*) FROM likes lv WHERE lv.post_id = p.id AND lv.user_id = ?) AS liked,
+      (SELECT COUNT(*) FROM posts rv WHERE rv.repost_of_id = p.id AND rv.user_id = ?) AS reposted`;
+}
+
+async function fetchRowsByIds(env, ids, viewerId = null) {
+  if (!ids.length) return [];
+  const params = [];
+  const viewerColumn = viewerColumns(viewerId, params);
+  const marks = ids.map(() => '?').join(',');
+  const { results } = await env.DB.prepare(
+    `SELECT p.id, p.user_id, p.content, p.image_path, p.created_at, p.updated_at,
+            p.repost_of_id, p.quote_post_id,
+            u.username, u.display_name, u.avatar_path, u.role,
+            (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes,
+            (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments,
+            (SELECT COUNT(*) FROM posts rp WHERE rp.repost_of_id = p.id) AS reposts
+            ${viewerColumn}
+     FROM posts p
+     JOIN users u ON u.id = p.user_id
+     WHERE p.id IN (${marks})`
+  )
+    .bind(...params, ...ids)
+    .all();
+  return (results || []).map(mapPostRow);
+}
+
+// Adds the original post of each repost and the quoted post of each quote post.
+// Three passes are enough for a quote of a quote of a quote.
+export async function attachPostRefs(env, posts, viewerId = null) {
+  const map = new Map();
+  let ids = new Set();
+  for (const row of posts) {
+    if (row.repost_of_id) ids.add(row.repost_of_id);
+    if (row.quote_post_id) ids.add(row.quote_post_id);
+  }
+  for (let depth = 0; depth < 3; depth++) {
+    const missing = [...ids].filter((id) => !map.has(id));
+    if (!missing.length) {
+      ids = new Set();
+      for (const row of map.values()) {
+        if (row.quote_post_id && !map.has(row.quote_post_id)) ids.add(row.quote_post_id);
+        if (row.repost_of_id && !map.has(row.repost_of_id)) ids.add(row.repost_of_id);
+      }
+      if (!ids.size) break;
+      continue;
+    }
+    const rows = await fetchRowsByIds(env, missing, viewerId);
+    for (const row of rows) map.set(row.id, row);
+    ids = new Set();
+    for (const row of map.values()) {
+      if (row.quote_post_id && !map.has(row.quote_post_id)) ids.add(row.quote_post_id);
+      if (row.repost_of_id && !map.has(row.repost_of_id)) ids.add(row.repost_of_id);
+    }
+  }
+  const finish = (row) => {
+    if (row.repost_of_id) row.repost_of = map.get(row.repost_of_id) || null;
+    if (row.quote_post_id) row.quote = map.get(row.quote_post_id) || null;
+    return row;
+  };
+  for (const row of map.values()) finish(row);
+  for (const row of posts) finish(row);
+  return posts;
+}
+
+// A repost row points at the post it shares. Actions always use the real post.
+export async function resolvePostTarget(env, postId) {
+  const row = await env.DB.prepare('SELECT id, repost_of_id FROM posts WHERE id = ?').bind(postId).first();
+  if (!row) return 0;
+  return Number(row.repost_of_id) || Number(row.id);
+}
+
+export async function fetchPostForQuote(env, postId, viewerId = null) {
+  const targetId = await resolvePostTarget(env, postId);
+  if (!targetId) return null;
+  const rows = await fetchRowsByIds(env, [targetId], viewerId);
+  if (!rows.length) return null;
+  await attachPostRefs(env, rows, viewerId);
+  return rows[0];
+}
+
+// Removes a post, its reposts, and its open reports. Quote posts stay up, with
+// the quote removed, so their own words are not lost.
+export async function deletePostTree(env, postId, actorId) {
+  await env.DB.prepare(
+    "UPDATE reports SET status = 'closed', resolved_by = ?, resolved_at = ? WHERE status = 'open' AND post_id = ?"
+  )
+    .bind(actorId, nowIso(), postId)
+    .run();
+  await env.DB.prepare(
+    `UPDATE reports SET status = 'closed', resolved_by = ?, resolved_at = ?
+     WHERE status = 'open' AND post_id IN (SELECT id FROM posts WHERE repost_of_id = ?)`
+  )
+    .bind(actorId, nowIso(), postId)
+    .run();
+  await env.DB.prepare(
+    'DELETE FROM notifications WHERE post_id = ? OR post_id IN (SELECT id FROM posts WHERE repost_of_id = ?)'
+  )
+    .bind(postId, postId)
+    .run();
+  await env.DB.prepare('DELETE FROM posts WHERE repost_of_id = ?').bind(postId).run();
+  await env.DB.prepare('UPDATE posts SET quote_post_id = NULL WHERE quote_post_id = ?').bind(postId).run();
+  await env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(postId).run();
+}
 
 export function postCursor(post) {
   return `${post.created_at}|${post.id}`;
@@ -23,13 +155,7 @@ export async function fetchPosts(env, { limit = FEED_PAGE_SIZE, beforeCreatedAt 
   const size = Math.max(1, Math.min(100, limit));
   const params = [];
   const where = [];
-
-  let viewerColumn = ', 0 AS liked';
-  if (viewerId) {
-    viewerColumn = `,
-      (SELECT COUNT(*) FROM likes lv WHERE lv.post_id = p.id AND lv.user_id = ?) AS liked`;
-    params.push(viewerId);
-  }
+  const viewerColumn = viewerColumns(viewerId, params);
 
   if (userId) {
     where.push('p.user_id = ?');
@@ -43,9 +169,11 @@ export async function fetchPosts(env, { limit = FEED_PAGE_SIZE, beforeCreatedAt 
 
   let sql = `
     SELECT p.id, p.user_id, p.content, p.image_path, p.created_at, p.updated_at,
+           p.repost_of_id, p.quote_post_id,
            u.username, u.display_name, u.avatar_path, u.role,
            (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes,
-           (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments
+           (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments,
+           (SELECT COUNT(*) FROM posts rp WHERE rp.repost_of_id = p.id) AS reposts
            ${viewerColumn}
     FROM posts p
     JOIN users u ON u.id = p.user_id`;
@@ -58,14 +186,9 @@ export async function fetchPosts(env, { limit = FEED_PAGE_SIZE, beforeCreatedAt 
     .bind(...params)
     .all();
 
-  return (results || []).map((post) => ({
-    ...post,
-    id: Number(post.id),
-    user_id: Number(post.user_id),
-    likes: Number(post.likes),
-    comments: Number(post.comments),
-    liked: Boolean(Number(post.liked)),
-  }));
+  const rows = (results || []).map(mapPostRow);
+  await attachPostRefs(env, rows, viewerId);
+  return rows;
 }
 
 export async function fetchPostPage(env, { beforeCreatedAt = null, beforeId = null, userId = null, viewerId = null } = {}) {
@@ -97,28 +220,75 @@ export async function postStats(env, postId, viewerId = null) {
   return { likes: Number(likes.n), comments: Number(comments.n), liked };
 }
 
-export function renderPostCard(post, viewer) {
-  const image = postImageUrl(post.image_path);
+export function renderEmbeddedPost(post, depth = 0) {
+  if (!post) return '';
   const name = post.display_name || post.username;
-  const canDelete = Boolean(viewer && (Number(viewer.id) === Number(post.user_id) || isModerator(viewer)));
-  const id = Number(post.id);
+  const image = postImageUrl(post.image_path);
+  return `<div class="quote-card">
+        <div class="quote-head">
+            ${avatarHtml({ avatar_path: post.avatar_path || '' }, 'avatar quote-avatar')}
+            <strong>${e(name)}</strong>
+            <span class="handle">@${e(post.username)} · <time datetime="${e(post.created_at)}">${e(timeAgo(post.created_at))}</time></span>
+        </div>
+        ${post.content ? `<p class="quote-content">${linkifyContent(post.content)}</p>` : ''}
+        ${
+          image
+            ? `<figure class="quote-media">
+            <img src="${e(image)}" alt="Quoted post image" loading="lazy" onerror="this.closest('figure').remove()">
+        </figure>`
+            : ''
+        }
+        ${depth < 1 && post.quote ? renderEmbeddedPost(post.quote, depth + 1) : ''}
+    </div>`;
+}
 
-  return `<article class="post-card" data-post-id="${id}">
+export function renderPostCard(post, viewer) {
+  const source = post.repost_of ? post.repost_of : post;
+  const reposter = post.repost_of ? post : null;
+  const image = postImageUrl(source.image_path);
+  const name = source.display_name || source.username;
+  const canDelete = Boolean(viewer && (Number(viewer.id) === Number(source.user_id) || isModerator(viewer)));
+  const canReport = Boolean(viewer && Number(viewer.id) !== Number(source.user_id));
+  const id = Number(source.id);
+  const repostCount = Number(source.reposts || 0);
+  const quoteHtml = source.quote ? renderEmbeddedPost(source.quote) : '';
+
+  return `<article class="post-card" data-post-id="${id}" id="post-${id}">
+    ${
+      reposter
+        ? `<div class="repost-note"><a href="/profile.php?u=${e(reposter.username)}">${REPOST_ICON}<span><strong>${e(
+            reposter.display_name || reposter.username
+          )}</strong> reposted</span></a></div>`
+        : ''
+    }
     <header class="post-header">
-        <a href="/profile.php?u=${e(post.username)}" class="post-author">
-            ${avatarHtml({ avatar_path: post.avatar_path || '' })}
+        <a href="/profile.php?u=${e(source.username)}" class="post-author">
+            ${avatarHtml({ avatar_path: source.avatar_path || '' })}
             <span class="author-meta">
                 <strong>${e(name)}</strong>
-                <span class="handle">@${e(post.username)} · <time datetime="${e(post.created_at)}">${e(timeAgo(post.created_at))}</time></span>
+                <span class="handle">@${e(source.username)} · <time datetime="${e(source.created_at)}">${e(
+                  timeAgo(source.created_at)
+                )}</time></span>
             </span>
         </a>
+        ${
+          canDelete || canReport
+            ? `<span class="post-header-actions">
+        ${
+          canReport
+            ? `<button type="button" class="post-report report-post" data-post-id="${id}" aria-label="Report post" title="Report post">${FLAG_ICON}</button>`
+            : ''
+        }
         ${
           canDelete
             ? `<button type="button" class="post-delete delete-post" data-post-id="${id}" aria-label="Delete post" title="Delete post">${TRASH_ICON}</button>`
             : ''
         }
+        </span>`
+            : ''
+        }
     </header>
-    ${post.content ? `<p class="post-content">${linkifyContent(post.content)}</p>` : ''}
+    ${source.content ? `<p class="post-content">${linkifyContent(source.content)}</p>` : ''}
     ${
       image
         ? `<figure class="post-media">
@@ -126,16 +296,26 @@ export function renderPostCard(post, viewer) {
     </figure>`
         : ''
     }
+    ${quoteHtml}
     <footer class="post-actions">
         <button type="button" class="action-btn comment-toggle" data-post-id="${id}" aria-label="Comments">
             ${REPLY_ICON}
-            <span class="count">${Number(post.comments || 0)}</span>
+            <span class="count">${Number(source.comments || 0)}</span>
         </button>
-        <button type="button" class="action-btn like-btn${post.liked ? ' active' : ''}" data-post-id="${id}" aria-label="Like" ${
+        <button type="button" class="action-btn repost-btn${source.reposted ? ' active' : ''}" data-post-id="${id}" aria-label="Repost" ${
+          !viewer ? 'disabled title="Log in to repost"' : ''
+        }>
+            ${REPOST_ICON}
+            <span class="count">${repostCount}</span>
+        </button>
+        <a class="action-btn quote-link" href="/home?quote=${id}" aria-label="Quote post" title="Quote post">
+            ${QUOTE_ICON}
+        </a>
+        <button type="button" class="action-btn like-btn${source.liked ? ' active' : ''}" data-post-id="${id}" aria-label="Like" ${
           !viewer ? 'disabled title="Log in to like"' : ''
         }>
             ${HEART_ICON}
-            <span class="count">${Number(post.likes || 0)}</span>
+            <span class="count">${Number(source.likes || 0)}</span>
         </button>
     </footer>
     <section class="comments-panel hidden" data-post-id="${id}">

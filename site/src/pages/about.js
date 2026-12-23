@@ -77,7 +77,7 @@ ${aboutCss}
         <div class="value-icon">⚖️</div>
         <div class="value-text">
           <h4>Safe for everyone</h4>
-          <p>Admins and moderators can remove any post. Posts and comments have length limits, and there is no ranking system deciding who sees you.</p>
+          <p>Admins and moderators can remove any post or comment. Anyone can report a post or comment, and admins can suspend or terminate an account. Posts and comments have length limits, and there is no ranking system deciding who sees you.</p>
         </div>
       </div>
       <div class="value-row">

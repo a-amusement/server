@@ -13,6 +13,7 @@ import {
   hashPassword,
   verifyPassword,
   isAdmin,
+  isModerator,
   noPasswordHash,
 } from './auth.js';
 import {
@@ -26,7 +27,7 @@ import {
   unlinkSub,
 } from './freebuff.js';
 import { assets } from './layout.js';
-import { fetchPostPage } from './feed.js';
+import { fetchPostPage, fetchPostForQuote, deletePostTree } from './feed.js';
 import { saveUpload, serveUpload } from './uploads.js';
 import { handleApi } from './api.js';
 import { landingPage } from './pages/landing.js';
@@ -42,6 +43,14 @@ import { cleanQuery, searchUsers, searchPostPage } from './search.js';
 import { trendsPage } from './pages/trends.js';
 import { getTrends } from './trends.js';
 import { listCards, defaultCards, cleanCardInput, rawCard } from './cards.js';
+import {
+  loginBlock,
+  addLoginFailure,
+  clearLoginFailures,
+  registerBlock,
+  addRegistration,
+} from './limits.js';
+import { isSignupClosed, setSetting } from './site-settings.js';
 
 function withCookie(session, response) {
   if (!session.setCookie) return response;
@@ -56,10 +65,14 @@ function withCookie(session, response) {
 
 async function currentUserRow(env, id) {
   return env.DB.prepare(
-    'SELECT id, username, email, display_name, bio, avatar_path, role, theme, created_at FROM users WHERE id = ?'
+    'SELECT id, username, email, display_name, bio, avatar_path, role, status, theme, created_at FROM users WHERE id = ?'
   )
     .bind(id)
     .first();
+}
+
+function accountBlockedMessage(status) {
+  return status === 'terminated' ? 'This account is terminated.' : 'This account is suspended.';
 }
 
 function servedAsset(pathname) {
@@ -68,7 +81,8 @@ function servedAsset(pathname) {
   return new Response(asset.body, {
     headers: {
       'Content-Type': asset.type,
-      'Cache-Control': 'public, max-age=600',
+      // The browser must check /sw.js for a new version on each page load.
+      'Cache-Control': pathname === '/sw.js' ? 'no-cache' : 'public, max-age=600',
     },
   });
 }
@@ -91,6 +105,7 @@ async function handlePage(request, env, url, session) {
 
     let form = null;
     let action = '';
+    const signupClosed = await isSignupClosed(env);
     if (isPost) {
       // The visitor's own address may be a custom domain of this site.
       if (!isSameOriginRequest(request, siteOrigin(env, request))) {
@@ -106,6 +121,7 @@ async function handlePage(request, env, url, session) {
           linkPage(null, token, {
             error: 'Your session expired. Reload the page and try again.',
             viewer: session.user,
+            signupClosed,
           }),
           { status: 419, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
         );
@@ -125,6 +141,12 @@ async function handlePage(request, env, url, session) {
     if (linkedId) {
       const linkedUser = await currentUserRow(env, linkedId);
       if (linkedUser) {
+        if (linkedUser.status && linkedUser.status !== 'active') {
+          return new Response(accountBlockedMessage(linkedUser.status), {
+            status: 403,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+          });
+        }
         if (!session.user || Number(session.user.id) !== Number(linkedId)) {
           await startSession(env, url, session, Number(linkedId));
         }
@@ -144,12 +166,14 @@ async function handlePage(request, env, url, session) {
           error = 'Enter your email and password.';
         } else {
           const row = await env.DB.prepare(
-            'SELECT id, password_hash FROM users WHERE lower(email) = lower(?) OR lower(username) = lower(?)'
+            'SELECT id, password_hash, status FROM users WHERE lower(email) = lower(?) OR lower(username) = lower(?)'
           )
             .bind(email, email)
             .first();
           if (!row || !(await verifyPassword(password, row.password_hash))) {
             error = 'That email and password do not match an account.';
+          } else if (row.status && row.status !== 'active') {
+            error = accountBlockedMessage(row.status);
           } else if (await subForUser(env, row.id)) {
             error = 'That account is already linked to another Freebuff account.';
           } else {
@@ -158,6 +182,8 @@ async function handlePage(request, env, url, session) {
             return redirect('/home');
           }
         }
+      } else if (action === 'create' && signupClosed) {
+        error = 'Signups are closed for now. Please come back later.';
       } else if (action === 'create') {
         username = String(form.get('username') || '').trim().toLowerCase();
         const email = String(fbUser.email || '').trim();
@@ -194,8 +220,8 @@ async function handlePage(request, env, url, session) {
       }
     }
 
-    return new Response(linkPage(fbUser, token, { error, username, viewer: session.user }), {
-      status: error ? 400 : 200,
+    return new Response(linkPage(fbUser, token, { error, username, viewer: session.user, signupClosed }), {
+      status: error ? (signupClosed && action === 'create' ? 403 : 400) : 200,
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -290,7 +316,16 @@ async function handlePage(request, env, url, session) {
     } catch (err) {
       console.error('trends failed', err);
     }
-    return new Response(homePage(session.user, token, page, feedError, trends), {
+    let quotePost = null;
+    const quoteId = Number(url.searchParams.get('quote') || 0);
+    if (quoteId > 0) {
+      try {
+        quotePost = await fetchPostForQuote(env, quoteId, Number(session.user.id));
+      } catch (err) {
+        console.error('quote post failed', err);
+      }
+    }
+    return new Response(homePage(session.user, token, page, feedError, trends, quotePost), {
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -299,11 +334,11 @@ async function handlePage(request, env, url, session) {
     const username = String(url.searchParams.get('u') || '').trim();
     if (username === '') return redirect('/');
     const profile = await env.DB.prepare(
-      'SELECT id, username, email, display_name, bio, avatar_path, role, theme, created_at FROM users WHERE username = ?'
+      'SELECT id, username, email, display_name, bio, avatar_path, role, status, theme, created_at FROM users WHERE username = ?'
     )
       .bind(username)
       .first();
-    if (!profile) {
+    if (!profile || profile.status === 'terminated') {
       return new Response(notFoundPage(session.user, token), {
         status: 404,
         headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -343,16 +378,39 @@ async function handlePage(request, env, url, session) {
       }
       // The email is matched without letter case, and the username works too.
       const row = await env.DB.prepare(
-        'SELECT id, password_hash FROM users WHERE lower(email) = lower(?) OR lower(username) = lower(?)'
+        'SELECT id, password_hash, status FROM users WHERE lower(email) = lower(?) OR lower(username) = lower(?)'
       )
         .bind(email, email)
         .first();
+      // Too many wrong passwords from this address or for this account are blocked here.
+      const limited = await loginBlock(env, request, row ? Number(row.id) : 0);
+      if (limited) {
+        return new Response(
+          loginPage(session.user, token, { error: limited.error, email, freebuff: freebuffOn }),
+          {
+            status: 429,
+            headers: {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'Retry-After': String(limited.retryAfter),
+            },
+          }
+        );
+      }
       if (!row || !(await verifyPassword(password, row.password_hash))) {
+        await addLoginFailure(env, request, row ? Number(row.id) : 0);
         return new Response(loginPage(session.user, token, { error: 'Invalid email, username or password.', email, freebuff: freebuffOn }), {
           status: 401,
           headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
         });
       }
+      if (row.status && row.status !== 'active') {
+        return new Response(loginPage(session.user, token, { error: accountBlockedMessage(row.status), email, freebuff: freebuffOn }), {
+          status: 403,
+          headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+        });
+      }
+      await clearLoginFailures(env, Number(row.id));
       await startSession(env, url, session, Number(row.id));
       return redirect('/home');
     }
@@ -362,12 +420,19 @@ async function handlePage(request, env, url, session) {
   }
 
   if (path === '/register.php') {
+    const signupClosed = await isSignupClosed(env);
     if (isPost) {
       const form = await request.formData();
       if (!csrfValid(request, session, form)) {
         return new Response(
-          registerPage(session.user, token, { error: 'Your session expired. Reload the page and try again.', freebuff: freebuffOn }),
+          registerPage(session.user, token, { error: 'Your session expired. Reload the page and try again.', freebuff: freebuffOn, closed: signupClosed }),
           { status: 419, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
+        );
+      }
+      if (signupClosed) {
+        return new Response(
+          registerPage(session.user, token, { closed: true, freebuff: freebuffOn }),
+          { status: 403, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
         );
       }
       const username = String(form.get('username') || '').trim().toLowerCase();
@@ -389,6 +454,21 @@ async function handlePage(request, env, url, session) {
           headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
         });
       }
+      // One address can make only a few new accounts in an hour.
+      const limited = await registerBlock(env, request);
+      if (limited) {
+        return new Response(
+          registerPage(session.user, token, { error: limited.error, ...values, freebuff: freebuffOn }),
+          {
+            status: 429,
+            headers: {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'Retry-After': String(limited.retryAfter),
+            },
+          }
+        );
+      }
       const created = nowIso();
       try {
         const row = await env.DB.prepare(
@@ -397,6 +477,7 @@ async function handlePage(request, env, url, session) {
         )
           .bind(username, email, await hashPassword(password), displayName !== '' ? displayName : username, created, created)
           .first();
+        await addRegistration(env, request);
         await startSession(env, url, session, Number(row.id));
         return redirect('/home');
       } catch (err) {
@@ -411,7 +492,7 @@ async function handlePage(request, env, url, session) {
         );
       }
     }
-    return new Response(registerPage(session.user, token, { freebuff: freebuffOn }), {
+    return new Response(registerPage(session.user, token, { freebuff: freebuffOn, closed: signupClosed }), {
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -500,19 +581,28 @@ async function handlePage(request, env, url, session) {
 
   if (path === '/admin.php') {
     if (!session.user) return redirect('/login.php');
-    if (!isAdmin(session.user)) {
+    if (!isModerator(session.user)) {
       return new Response('Forbidden', { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     }
+    const isAdminUser = isAdmin(session.user);
     let message = '';
     let error = '';
     let cardDraft = null;
+    let status = 200;
     if (isPost) {
       const form = await request.formData();
       if (!csrfValid(request, session, form)) {
         error = 'Your session expired. Reload the page and try again.';
       } else {
         const action = String(form.get('action') || '');
-        if (action === 'add_card') {
+        if (!isAdminUser && !['delete_post', 'delete_comment', 'dismiss_report', 'close_signup', 'open_signup'].includes(action)) {
+          error = 'Only admins can do that.';
+          status = 403;
+        } else if (action === 'close_signup' || action === 'open_signup') {
+          const closed = action === 'close_signup';
+          await setSetting(env, 'signup_closed', closed ? '1' : '0', session.user.id);
+          message = closed ? 'Signups closed.' : 'Signups opened.';
+        } else if (action === 'add_card') {
           const parsed = cleanCardInput(form);
           if (parsed.error) {
             error = parsed.error;
@@ -581,36 +671,173 @@ async function handlePage(request, env, url, session) {
         } else if (action === 'delete_post') {
           const postId = Number(form.get('post_id') || 0);
           if (postId > 0) {
-            await env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(postId).run();
+            await deletePostTree(env, postId, session.user.id);
             message = 'Post deleted.';
+          }
+        } else if (action === 'delete_comment') {
+          const commentId = Number(form.get('comment_id') || 0);
+          if (commentId > 0) {
+            await env.DB.prepare(
+              "UPDATE reports SET status = 'closed', resolved_by = ?, resolved_at = ? WHERE status = 'open' AND comment_id = ?"
+            )
+              .bind(session.user.id, nowIso(), commentId)
+              .run();
+            await env.DB.prepare('DELETE FROM comments WHERE id = ?').bind(commentId).run();
+            message = 'Comment deleted.';
+          }
+        } else if (action === 'dismiss_report') {
+          const reportId = Number(form.get('report_id') || 0);
+          if (reportId > 0) {
+            await env.DB.prepare(
+              "UPDATE reports SET status = 'dismissed', resolved_by = ?, resolved_at = ? WHERE id = ? AND status = 'open'"
+            )
+              .bind(session.user.id, nowIso(), reportId)
+              .run();
+            message = 'Report dismissed.';
+          }
+        } else if (action === 'suspend_user') {
+          const targetId = Number(form.get('user_id') || 0);
+          if (targetId === Number(session.user.id)) {
+            error = 'You cannot suspend your own account.';
+          } else {
+            const target = await env.DB.prepare('SELECT id, status FROM users WHERE id = ?').bind(targetId).first();
+            if (!target) {
+              error = 'User not found.';
+            } else if (target.status === 'terminated') {
+              error = 'A terminated account cannot be suspended.';
+            } else {
+              await env.DB.prepare("UPDATE users SET status = 'suspended', updated_at = ? WHERE id = ?")
+                .bind(nowIso(), targetId)
+                .run();
+              // End every session now, so the user is signed out at once.
+              await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId).run();
+              message = 'User suspended.';
+            }
+          }
+        } else if (action === 'activate_user') {
+          const targetId = Number(form.get('user_id') || 0);
+          const target = await env.DB.prepare('SELECT id, status FROM users WHERE id = ?').bind(targetId).first();
+          if (!target) {
+            error = 'User not found.';
+          } else if (target.status === 'terminated') {
+            error = 'A terminated account cannot be restored.';
+          } else {
+            await env.DB.prepare("UPDATE users SET status = 'active', updated_at = ? WHERE id = ?")
+              .bind(nowIso(), targetId)
+              .run();
+            message = 'User restored.';
+          }
+        } else if (action === 'terminate_user') {
+          const targetId = Number(form.get('user_id') || 0);
+          if (targetId === Number(session.user.id)) {
+            error = 'You cannot terminate your own account.';
+          } else {
+            const target = await env.DB.prepare('SELECT id, status FROM users WHERE id = ?').bind(targetId).first();
+            if (!target) {
+              error = 'User not found.';
+            } else if (target.status === 'terminated') {
+              error = 'This account is already terminated.';
+            } else {
+              const now = nowIso();
+              // Close reports on the content that is about to go.
+              await env.DB.prepare(
+                `UPDATE reports SET status = 'closed', resolved_by = ?, resolved_at = ?
+                 WHERE status = 'open' AND (
+                   post_id IN (SELECT id FROM posts WHERE user_id = ?)
+                   OR comment_id IN (SELECT id FROM comments WHERE user_id = ?)
+                   OR comment_id IN (SELECT c.id FROM comments c JOIN posts p ON p.id = c.post_id WHERE p.user_id = ?)
+                 )`
+              )
+                .bind(session.user.id, now, targetId, targetId, targetId)
+                .run();
+              await env.DB.prepare(
+                'DELETE FROM notifications WHERE user_id = ? OR actor_id = ? OR post_id IN (SELECT id FROM posts WHERE user_id = ?)'
+              )
+                .bind(targetId, targetId, targetId)
+                .run();
+              await env.DB.prepare('DELETE FROM comments WHERE user_id = ?').bind(targetId).run();
+              await env.DB.prepare(
+                'DELETE FROM comments WHERE post_id IN (SELECT id FROM posts WHERE user_id = ?)'
+              )
+                .bind(targetId)
+                .run();
+              await env.DB.prepare('DELETE FROM likes WHERE user_id = ?').bind(targetId).run();
+              await env.DB.prepare('DELETE FROM likes WHERE post_id IN (SELECT id FROM posts WHERE user_id = ?)')
+                .bind(targetId)
+                .run();
+              await env.DB.prepare(
+                'DELETE FROM posts WHERE repost_of_id IN (SELECT id FROM posts WHERE user_id = ?)'
+              )
+                .bind(targetId)
+                .run();
+              await env.DB.prepare(
+                'UPDATE posts SET quote_post_id = NULL WHERE quote_post_id IN (SELECT id FROM posts WHERE user_id = ?)'
+              )
+                .bind(targetId)
+                .run();
+              await env.DB.prepare('DELETE FROM posts WHERE user_id = ?').bind(targetId).run();
+              await env.DB.prepare('DELETE FROM api_tokens WHERE user_id = ?').bind(targetId).run();
+              await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId).run();
+              await env.DB.prepare('DELETE FROM freebuff_links WHERE user_id = ?').bind(targetId).run();
+              await env.DB.prepare("UPDATE users SET status = 'terminated', updated_at = ? WHERE id = ?")
+                .bind(now, targetId)
+                .run();
+              message = 'User terminated.';
+            }
           }
         }
       }
     }
-    const users = await env.DB.prepare(
-      'SELECT id, username, display_name, email, role, created_at FROM users ORDER BY created_at ASC'
-    ).all();
-    const recentPosts = await env.DB.prepare(
-      `SELECT p.id, p.content, p.created_at, u.username
-       FROM posts p JOIN users u ON u.id = p.user_id
-       ORDER BY p.created_at DESC, p.id DESC LIMIT 20`
-    ).all();
+    let users = { results: [] };
+    let recentPosts = { results: [] };
     let cards = [];
-    try {
-      cards = await listCards(env);
-    } catch (err) {
-      console.error('cards failed', err);
+    if (isAdminUser) {
+      users = await env.DB.prepare(
+        'SELECT id, username, display_name, email, role, status, created_at FROM users ORDER BY created_at ASC'
+      ).all();
+      recentPosts = await env.DB.prepare(
+        `SELECT p.id, p.content, p.created_at, u.username
+         FROM posts p JOIN users u ON u.id = p.user_id
+         ORDER BY p.created_at DESC, p.id DESC LIMIT 20`
+      ).all();
+      try {
+        cards = await listCards(env);
+      } catch (err) {
+        console.error('cards failed', err);
+      }
     }
+    const reports = await env.DB.prepare(
+      `SELECT r.id, r.reason, r.created_at, r.post_id, r.comment_id,
+              ru.username AS reporter,
+              COALESCE(p.content, c.content, '') AS content,
+              COALESCE(pu.username, cu.username, '') AS author
+       FROM reports r
+       JOIN users ru ON ru.id = r.reporter_id
+       LEFT JOIN posts p ON p.id = r.post_id
+       LEFT JOIN users pu ON pu.id = p.user_id
+       LEFT JOIN comments c ON c.id = r.comment_id
+       LEFT JOIN users cu ON cu.id = c.user_id
+       WHERE r.status = 'open' AND (p.id IS NOT NULL OR c.id IS NOT NULL)
+       ORDER BY r.created_at DESC, r.id DESC LIMIT 50`
+    ).all();
+    const signupRow = await env.DB.prepare(
+      "SELECT s.value, s.updated_at, u.username FROM settings s LEFT JOIN users u ON u.id = s.updated_by WHERE s.key = 'signup_closed'"
+    ).first();
     return new Response(
       adminPage(session.user, token, {
+        isAdmin: isAdminUser,
         users: users.results || [],
+        reports: reports.results || [],
         recentPosts: recentPosts.results || [],
         cards,
         cardDraft,
+        signupClosed: Boolean(signupRow && signupRow.value === '1'),
+        signupBy: signupRow && signupRow.username ? signupRow.username : '',
+        signupAt: signupRow ? signupRow.updated_at : '',
         message,
         error,
       }),
-      { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
+      { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
     );
   }
 
@@ -630,7 +857,7 @@ async function handlePage(request, env, url, session) {
 }
 
 async function handle(request, env, url) {
-  if (url.pathname.startsWith('/assets/')) {
+  if (url.pathname === '/sw.js' || url.pathname.startsWith('/assets/')) {
     const asset = servedAsset(url.pathname);
     if (asset) return asset;
     return new Response('Not found', { status: 404 });

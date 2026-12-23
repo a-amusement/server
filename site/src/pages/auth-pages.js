@@ -38,18 +38,11 @@ export function loginPage(user, csrf, { error = '', email = '', freebuff = false
   );
 }
 
-export function registerPage(user, csrf, { error = '', username = '', displayName = '', email = '', freebuff = false } = {}) {
-  return (
-    pageStart({ title: 'Sign up', bodyClass: 'auth', user, csrf }) +
-    appHeader(user) +
-    `
-<main class="auth-page">
-    <div class="auth-card">
-        <div class="auth-brand">
-            ${logo}
-        </div>
-        <h1>Create your account</h1>
-        ${error ? `<div class="alert alert-error">${e(error)}</div>` : ''}
+export function registerPage(user, csrf, { error = '', username = '', displayName = '', email = '', freebuff = false, closed = false } = {}) {
+  const closedMessage = 'Signups are closed for now. Please come back later.';
+  const body = closed
+    ? `<div class="alert alert-error">${e(error || closedMessage)}</div>`
+    : `${error ? `<div class="alert alert-error">${e(error)}</div>` : ''}
         <form method="post" class="form-grid">
             ${csrfField(csrf)}
             <label>
@@ -71,8 +64,19 @@ export function registerPage(user, csrf, { error = '', username = '', displayNam
             <button type="submit" class="btn btn-primary">Sign up</button>
         </form>
         ${freebuff ? `<p class="muted">or</p>
-        <a class="btn btn-ghost" href="/auth/freebuff/signin?returnTo=%2Fauth%2Flink.php">Sign up with Freebuff</a>` : ''}
-        <p class="muted">Already have an account? <a href="/login.php">Log in</a></p>
+        <a class="btn btn-ghost" href="/auth/freebuff/signin?returnTo=%2Fauth%2Flink.php">Sign up with Freebuff</a>` : ''}`;
+  return (
+    pageStart({ title: 'Sign up', bodyClass: 'auth', user, csrf }) +
+    appHeader(user) +
+    `
+<main class="auth-page">
+    <div class="auth-card">
+        <div class="auth-brand">
+            ${logo}
+        </div>
+        <h1>Create your account</h1>
+        ${body}
+        <p class="muted">${closed ? 'Already have an account? ' : 'Already have an account? '}<a href="/login.php">Log in</a></p>
     </div>
 </main>
 ` +
