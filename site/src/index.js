@@ -30,6 +30,7 @@ import { assets } from './layout.js';
 import { fetchPostPage, fetchPostForQuote, deletePostTree } from './feed.js';
 import { saveUpload, serveUpload } from './uploads.js';
 import { handleApi } from './api.js';
+import { removeCommentNotification } from './notifications.js';
 import { landingPage } from './pages/landing.js';
 import { aboutPage } from './pages/about.js';
 import { homePage } from './pages/home.js';
@@ -682,6 +683,7 @@ async function handlePage(request, env, url, session) {
             )
               .bind(session.user.id, nowIso(), commentId)
               .run();
+            await removeCommentNotification(env, commentId);
             await env.DB.prepare('DELETE FROM comments WHERE id = ?').bind(commentId).run();
             message = 'Comment deleted.';
           }

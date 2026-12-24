@@ -28,7 +28,7 @@ export function apiDocsPage(user, csrf, origin) {
     ['DELETE', '/api/v1/posts/{id}/like', 'Remove your like. Needs a token.'],
     ['POST', '/api/v1/posts/{id}/repost', 'Repost a post. Needs a token.'],
     ['DELETE', '/api/v1/posts/{id}/repost', 'Remove your repost. Needs a token.'],
-    ['GET', '/api/v1/notifications', 'New-post notifications for your account. Needs a token. Query: after, limit.'],
+    ['GET', '/api/v1/notifications', 'Notifications for new posts, likes and comments. Needs a token. Query: after, limit.'],
     ['POST', '/api/v1/notifications/read', 'Mark notifications read. Needs a token. Body: up_to (optional).'],
   ]
     .map(
@@ -199,7 +199,7 @@ export function apiDocsPage(user, csrf, origin) {
 
         <div class="profile-card">
             <h2>Notifications</h2>
-            <p>Get a notification when another person makes a new post. Reading needs a token. Each account sees its own list.</p>
+            <p>Get a notification when another person makes a new post, likes your post or comments on your post. Reading needs a token. Each account sees its own list.</p>
             ${code(`curl "${base}/api/v1/notifications?limit=20" \\\n  -H "Authorization: Bearer $AA_TOKEN"`)}
             <p>Answer:</p>
             ${code(`{
@@ -211,6 +211,7 @@ export function apiDocsPage(user, csrf, origin) {
       "id": 14,
       "kind": "new_post",
       "post_id": 682,
+      "comment": null,
       "created_at": "2026-12-22T17:05:00.000Z",
       "read": false,
       "actor": {
@@ -229,7 +230,7 @@ export function apiDocsPage(user, csrf, origin) {
     }
   ]
 }`)}
-            <p>A new post makes one notification for every active account except the author. When a post is deleted, its notifications are deleted too.</p>
+            <p>A new post makes one notification for every active account except the author. A like or a comment makes one notification for the post author, unless they did it themselves. <code>kind</code> is <code>new_post</code>, <code>like</code> or <code>comment</code>. A comment notification has a <code>comment</code> object with <code>id</code> and <code>content</code>; otherwise <code>comment</code> is <code>null</code>. When a post is deleted, its notifications are deleted too. Removing a like removes its notification, and deleting a comment removes the comment notification.</p>
             <p>For live updates, save <code>latest_id</code> and send it as <code>after</code>. The answer then holds only notifications with a higher id. <code>limit</code> is 1 to 50 (default 20).</p>
             <p>Mark notifications as read with <code>up_to</code> (an id), or with no body to mark all:</p>
             ${code(`curl -X POST "${base}/api/v1/notifications/read" \\\n  -H "Authorization: Bearer $AA_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '{"up_to":14}'`)}
@@ -265,7 +266,7 @@ curl -X POST "${base}/api/v1/posts/682/comments" \\
   -H "Authorization: Bearer $AA_TOKEN" \\
   -H "Content-Type: application/json" \\
   -d '{"content":"Nice post"}'`)}
-            <p>Comments are up to 500 characters.</p>
+            <p>Comments are up to 500 characters. A like or comment on another person's post tells the post author in their notifications.</p>
         </div>
 
         <div class="profile-card">

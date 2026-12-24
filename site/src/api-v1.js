@@ -7,7 +7,15 @@ import { fetchPosts, postCursor, attachPostRefs, deletePostTree, resolvePostTarg
 import { saveUpload } from './uploads.js';
 import { cleanQuery, queryLength, searchUsers, searchPostPage } from './search.js';
 import { getTrends, TREND_WINDOW_DAYS } from './trends.js';
-import { notifyNewPost, listNotifications, unreadCount } from './notifications.js';
+import {
+  notifyNewPost,
+  notifyLike,
+  removeLikeNotification,
+  notifyComment,
+  removeCommentNotification,
+  listNotifications,
+  unreadCount,
+} from './notifications.js';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -514,12 +522,14 @@ async function routeApiV1(request, env, url, who) {
           await env.DB.prepare('INSERT INTO likes (post_id, user_id, created_at) VALUES (?, ?, ?)')
             .bind(actionId, who.user.id, nowIso())
             .run();
+          await notifyLike(env, who.user.id, actionId);
           isLiked = true;
         }
       } else if (method === 'DELETE') {
         if (existing) {
           await env.DB.prepare('DELETE FROM likes WHERE id = ?').bind(existing.id).run();
         }
+        await removeLikeNotification(env, who.user.id, actionId);
         isLiked = false;
       } else {
         return fail('Method not allowed.', 405, 'method_not_allowed');
@@ -601,6 +611,7 @@ async function routeApiV1(request, env, url, who) {
         )
           .bind(actionId, who.user.id, content, created)
           .first();
+        await notifyComment(env, who.user.id, actionId, Number(row.id));
 
         return reply(
           {
@@ -640,6 +651,9 @@ async function routeApiV1(request, env, url, who) {
       latest_id: list.latest_id,
       notifications: list.notifications.map((row) => {
         const postId = Number(row.post_id);
+        const comment = row.comment_id
+          ? { id: Number(row.comment_id), content: row.comment_content || '' }
+          : null;
         return {
           id: Number(row.id),
           kind: row.kind,
@@ -652,6 +666,7 @@ async function routeApiV1(request, env, url, who) {
             avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
             profile_url: `${base}/profile.php?u=${encodeURIComponent(row.username)}`,
           },
+          comment,
           post: {
             id: postId,
             content: row.content || '',
@@ -702,6 +717,7 @@ async function routeApiV1(request, env, url, who) {
     )
       .bind(who.user.id, nowIso(), commentId)
       .run();
+    await removeCommentNotification(env, commentId);
     await env.DB.prepare('DELETE FROM comments WHERE id = ?').bind(commentId).run();
     return reply({ ok: true, deleted: true, id: commentId });
   }

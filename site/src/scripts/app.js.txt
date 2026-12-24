@@ -133,9 +133,35 @@
       }
     }
 
+    function notificationHeading(n) {
+      const name = n.actor.display_name || n.actor.username;
+      if (n.kind === 'like') return `${name} liked your post`;
+      if (n.kind === 'comment') return `${name} commented on your post`;
+      return `New post from ${name}`;
+    }
+
+    function notificationBody(n) {
+      if (n.kind === 'comment') {
+        return (n.comment && n.comment.content) || 'Tap to see the comment';
+      }
+      const postText = (n.post && n.post.content) || '';
+      if (n.kind === 'like') return postText || 'Tap to see your post';
+      return postText || 'Shared a photo';
+    }
+
+    function notificationText(n) {
+      const postText = (n.post && n.post.content) || '';
+      if (n.kind === 'like') return postText ? `Liked your post: ${postText}` : 'Liked your post';
+      if (n.kind === 'comment') {
+        const commentText = (n.comment && n.comment.content) || '';
+        return commentText ? `Commented: ${commentText}` : 'Commented on your post';
+      }
+      return postText || 'Shared a photo';
+    }
+
     function renderList() {
       if (!items.length) {
-        listEl.innerHTML = '<p class="notif-empty">No notifications yet. New posts will show here.</p>';
+        listEl.innerHTML = '<p class="notif-empty">No notifications yet. Likes, comments and new posts will show here.</p>';
         markAllBtn.disabled = true;
         return;
       }
@@ -143,7 +169,7 @@
       listEl.innerHTML = items
         .map((n) => {
           const name = n.actor.display_name || n.actor.username;
-          const text = n.post.content ? n.post.content : 'Shared a photo';
+          const text = notificationText(n);
           const href = escapeHtml(n.post.url);
           return `<a class="notif-item${n.read ? '' : ' unread'}" href="${href}" data-notif-id="${Number(n.id)}">
         ${avatarHtml(n.actor.avatar_url)}
@@ -158,11 +184,10 @@
 
     function showToast(n) {
       document.querySelectorAll('.notif-toast').forEach((el) => el.remove());
-      const name = n.actor.display_name || n.actor.username;
       const toast = document.createElement('a');
       toast.className = 'notif-toast';
       toast.href = n.post.url;
-      toast.innerHTML = `<strong>New post from ${escapeHtml(name)}</strong><span>${escapeHtml((n.post.content || 'Shared a photo').slice(0, 80))}</span>`;
+      toast.innerHTML = `<strong>${escapeHtml(notificationHeading(n))}</strong><span>${escapeHtml(notificationBody(n).slice(0, 80))}</span>`;
       toast.addEventListener('click', async (event) => {
         event.preventDefault();
         await markRead(n);
@@ -176,10 +201,10 @@
     function pushNotify(n) {
       if (!('Notification' in window) || Notification.permission !== 'granted') return;
       try {
-        const note = new Notification('New post from ' + (n.actor.display_name || n.actor.username), {
-          body: n.post.content ? n.post.content.slice(0, 120) : 'Shared a photo',
+        const note = new Notification(notificationHeading(n), {
+          body: notificationBody(n).slice(0, 120),
           icon: '/assets/img/logo.svg',
-          tag: 'aa-post-' + n.post.id,
+          tag: 'aa-notif-' + Number(n.id),
         });
         note.onclick = () => {
           window.focus();

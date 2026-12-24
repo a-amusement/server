@@ -73,7 +73,7 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
 - Search: `GET /api/v1/search?q=...` finds people and posts (types: all, users, posts, media).
 - Trends: `GET /api/v1/trends?limit=10` lists hashtags and topics from the last 7 days.
 - Notifications: `GET /api/v1/notifications?after=&limit=20` and `POST /api/v1/notifications/read`
-  need a token. A new post makes one notification for each active user except the author.
+  need a token. New posts, likes and comments make notifications; see Live notifications.
 - Only the SHA-256 hash of a token is stored, in the `api_tokens` table.
 - Code: `src/api-v1.js`. CORS is open, so browser apps can call it.
 - Rate limit: 60 requests a minute for each token or client address, counted in the `api_rate`
@@ -100,8 +100,11 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
 
 ## Live notifications
 
-- A new post makes a notification for every active user except the author. The rows live in the
-  `notifications` table. When a post is deleted, its notifications go too.
+- A new post makes a notification for every active user except the author. A like or a comment
+  makes one notification for the post author, unless they did it themselves. Each row has a
+  `kind`: `new_post`, `like` or `comment`. The rows live in the `notifications` table. When a post
+  is deleted, its notifications go too. Removing a like removes its notification, and deleting a
+  comment removes the comment notification.
 - Signed-in pages show a bell with an unread count. The page checks `/api/notifications.php` every
   15 seconds while it is open. A new post shows a toast, and a browser Notification when the user
   turns alerts on in the bell panel. Alerts work while the site is open in a tab.

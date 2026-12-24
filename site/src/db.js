@@ -108,12 +108,13 @@ const SCHEMA = [
     updated_at TEXT NOT NULL,
     updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL
   )`,
-  // New-post notifications for each user. The bell and the API read this table.
+  // Notifications for new posts, likes and comments. The bell and the API read this table.
   `CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     actor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     post_id INTEGER REFERENCES posts(id) ON DELETE CASCADE,
+    comment_id INTEGER REFERENCES comments(id) ON DELETE CASCADE,
     kind TEXT NOT NULL DEFAULT 'new_post',
     read_at TEXT,
     created_at TEXT NOT NULL
@@ -189,12 +190,30 @@ async function ensurePostColumns(env) {
   ]);
 }
 
+// Older databases have no comment link on notifications yet. Add it once.
+async function ensureNotificationColumns(env) {
+  const { results } = await env.DB.prepare('PRAGMA table_info(notifications)').all();
+  const names = new Set((results || []).map((col) => col.name));
+  if (!names.has('comment_id')) {
+    try {
+      await env.DB.prepare(
+        'ALTER TABLE notifications ADD COLUMN comment_id INTEGER REFERENCES comments(id) ON DELETE CASCADE'
+      ).run();
+    } catch (err) {
+      // Another request may have added the column first.
+      if (!/duplicate column/i.test(String(err && err.message))) throw err;
+    }
+  }
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_notifications_comment ON notifications(comment_id)').run();
+}
+
 export function ensureSchema(env) {
   if (ready === null) {
     ready = (async () => {
       await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
       await ensureUserColumns(env);
       await ensurePostColumns(env);
+      await ensureNotificationColumns(env);
       await ensureImport(env);
       await ensureCards(env);
     })().catch((err) => {

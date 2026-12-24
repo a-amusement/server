@@ -350,6 +350,190 @@ async function main() {
   const v1AfterDelete = JSON.parse((await req('/api/v1/notifications?limit=50', { headers: { Authorization: 'Bearer ' + bobApiToken } })).text);
   check('deleted post removes its notifications', !(v1AfterDelete.notifications || []).some((n) => n.post_id === secondPostId), JSON.stringify(v1AfterDelete.notifications || []).slice(0, 200));
 
+  // --- Notifications for likes and comments ---
+  const bobLikeV1 = await req(`/api/v1/posts/${notifyPostId}/like`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + bobApiToken },
+  });
+  check('bob can like through api v1', bobLikeV1.status === 200 && JSON.parse(bobLikeV1.text).liked === true, bobLikeV1.text.slice(0, 120));
+
+  const afterBobLike = JSON.parse((await req('/api/notifications.php')).text);
+  const likeNotif = (afterBobLike.notifications || []).find((n) => n.post_id === notifyPostId && n.kind === 'like');
+  check(
+    'post author gets a notification for a like',
+    Boolean(likeNotif) && likeNotif.actor.username === BOB && likeNotif.read === false && likeNotif.comment === null,
+    JSON.stringify(likeNotif || afterBobLike).slice(0, 300)
+  );
+  check(
+    'like notification points at the post',
+    Boolean(likeNotif) &&
+      likeNotif.post.id === notifyPostId &&
+      likeNotif.post.content === 'notification target post from alice' &&
+      likeNotif.post.url === `/home#post-${notifyPostId}`,
+    JSON.stringify(likeNotif || {}).slice(0, 300)
+  );
+
+  const aliceSelfLike = await req('/api/like.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': aliceToken3 },
+    body: JSON.stringify({ post_id: notifyPostId }),
+  });
+  check('author can like own post', aliceSelfLike.status === 200 && JSON.parse(aliceSelfLike.text).liked === true, aliceSelfLike.text.slice(0, 120));
+  const afterSelfLike = JSON.parse((await req('/api/notifications.php')).text);
+  check(
+    'author gets no like notification for own like',
+    !(afterSelfLike.notifications || []).some(
+      (n) => n.post_id === notifyPostId && n.kind === 'like' && n.actor.username === ALICE
+    ),
+    JSON.stringify(afterSelfLike.notifications || []).slice(0, 300)
+  );
+  await req('/api/like.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': aliceToken3 },
+    body: JSON.stringify({ post_id: notifyPostId }),
+  });
+
+  const bobUnlikeV1 = await req(`/api/v1/posts/${notifyPostId}/like`, {
+    method: 'DELETE',
+    headers: { Authorization: 'Bearer ' + bobApiToken },
+  });
+  check('bob can unlike through api v1', bobUnlikeV1.status === 200 && JSON.parse(bobUnlikeV1.text).liked === false, bobUnlikeV1.text.slice(0, 120));
+  const afterUnlike = JSON.parse((await req('/api/notifications.php')).text);
+  check(
+    'removing a like removes its notification',
+    !(afterUnlike.notifications || []).some((n) => n.post_id === notifyPostId && n.kind === 'like'),
+    JSON.stringify(afterUnlike.notifications || []).slice(0, 300)
+  );
+
+  await login(BOB + '@example.com');
+  const bobWebHome = await req('/home');
+  const bobToken3 = csrf(bobWebHome.text);
+  const bobWebLike = await req('/api/like.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': bobToken3 },
+    body: JSON.stringify({ post_id: notifyPostId }),
+  });
+  check('bob can like through the web api', bobWebLike.status === 200 && JSON.parse(bobWebLike.text).liked === true, bobWebLike.text.slice(0, 120));
+
+  await login(ALICE + '@example.com');
+  const aliceHome4 = await req('/home');
+  const aliceToken4 = csrf(aliceHome4.text);
+  const afterWebLike = JSON.parse((await req('/api/notifications.php')).text);
+  check(
+    'web like also tells the post author',
+    (afterWebLike.notifications || []).some((n) => n.post_id === notifyPostId && n.kind === 'like' && n.actor.username === BOB),
+    JSON.stringify(afterWebLike.notifications || []).slice(0, 300)
+  );
+
+  const bobCommentV1 = await req(`/api/v1/posts/${notifyPostId}/comments`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + bobApiToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content: 'nice post from bob api' }),
+  });
+  const bobCommentV1Json = JSON.parse(bobCommentV1.text);
+  const bobCommentV1Id = bobCommentV1Json.comment && bobCommentV1Json.comment.id;
+  check('bob can comment through api v1', bobCommentV1.status === 201 && bobCommentV1Id > 0, bobCommentV1.text.slice(0, 160));
+
+  const afterBobComment = JSON.parse((await req('/api/notifications.php')).text);
+  const commentNotif = (afterBobComment.notifications || []).find(
+    (n) => n.kind === 'comment' && n.comment && n.comment.id === bobCommentV1Id
+  );
+  check(
+    'post author gets a notification for a comment',
+    Boolean(commentNotif) &&
+      commentNotif.post_id === notifyPostId &&
+      commentNotif.actor.username === BOB &&
+      commentNotif.comment.content === 'nice post from bob api' &&
+      commentNotif.read === false,
+    JSON.stringify(commentNotif || afterBobComment).slice(0, 320)
+  );
+  check(
+    'comment notification links to the post',
+    Boolean(commentNotif) && commentNotif.post.id === notifyPostId && commentNotif.post.url === `/home#post-${notifyPostId}`,
+    JSON.stringify(commentNotif || {}).slice(0, 300)
+  );
+
+  const aliceOwnComment = await req('/api/comments.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': aliceToken4 },
+    body: JSON.stringify({ post_id: notifyPostId, content: 'alice own comment' }),
+  });
+  check('author can comment on own post', aliceOwnComment.status === 200 && JSON.parse(aliceOwnComment.text).ok === true, aliceOwnComment.text.slice(0, 120));
+  const afterOwnComment = JSON.parse((await req('/api/notifications.php')).text);
+  check(
+    'author gets no comment notification for own comment',
+    !(afterOwnComment.notifications || []).some((n) => n.kind === 'comment' && n.actor.username === ALICE),
+    JSON.stringify(afterOwnComment.notifications || []).slice(0, 300)
+  );
+
+  const bobDeleteCommentV1 = await req(`/api/v1/comments/${bobCommentV1Id}`, {
+    method: 'DELETE',
+    headers: { Authorization: 'Bearer ' + bobApiToken },
+  });
+  check('bob can delete his comment through api v1', bobDeleteCommentV1.status === 200, bobDeleteCommentV1.text.slice(0, 120));
+  const afterCommentDelete = JSON.parse((await req('/api/notifications.php')).text);
+  check(
+    'deleting a comment removes its notification',
+    !(afterCommentDelete.notifications || []).some((n) => n.kind === 'comment' && n.comment && n.comment.id === bobCommentV1Id),
+    JSON.stringify(afterCommentDelete.notifications || []).slice(0, 300)
+  );
+
+  await login(BOB + '@example.com');
+  const bobWebHome2 = await req('/home');
+  const bobToken4 = csrf(bobWebHome2.text);
+  const bobWebComment = await req('/api/comments.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': bobToken4 },
+    body: JSON.stringify({ post_id: notifyPostId, content: 'nice post from bob web' }),
+  });
+  const bobWebCommentJson = JSON.parse(bobWebComment.text);
+  const bobWebCommentId = bobWebCommentJson.comment && bobWebCommentJson.comment.id;
+  check('bob can comment through the web api', bobWebComment.status === 200 && bobWebCommentId > 0, bobWebComment.text.slice(0, 160));
+
+  await login(ALICE + '@example.com');
+  const aliceHome5 = await req('/home');
+  const aliceToken5 = csrf(aliceHome5.text);
+  const afterWebComment = JSON.parse((await req('/api/notifications.php')).text);
+  const webCommentNotif = (afterWebComment.notifications || []).find(
+    (n) => n.kind === 'comment' && n.comment && n.comment.id === bobWebCommentId
+  );
+  check(
+    'web comment also tells the post author',
+    Boolean(webCommentNotif) && webCommentNotif.actor.username === BOB && webCommentNotif.comment.content === 'nice post from bob web',
+    JSON.stringify(webCommentNotif || afterWebComment).slice(0, 320)
+  );
+  const aliceApiToken = await createToken();
+  check('alice made an api token', aliceApiToken.startsWith('aa_'), aliceApiToken.slice(0, 5));
+  const aliceV1Notifs = JSON.parse(
+    (await req('/api/v1/notifications?limit=50', { headers: { Authorization: 'Bearer ' + aliceApiToken } })).text
+  );
+  const v1CommentNotif = (aliceV1Notifs.notifications || []).find(
+    (n) => n.kind === 'comment' && n.comment && n.comment.id === bobWebCommentId
+  );
+  check(
+    'api v1 returns a comment notification with its comment',
+    Boolean(v1CommentNotif) && v1CommentNotif.comment.content === 'nice post from bob web' && v1CommentNotif.post.url.endsWith(`/home#post-${notifyPostId}`),
+    JSON.stringify(v1CommentNotif || aliceV1Notifs).slice(0, 320)
+  );
+
+  await login(BOB + '@example.com');
+  const bobCleanDeleteHome = await req('/home');
+  const bobToken5 = csrf(bobCleanDeleteHome.text);
+  const bobDeleteCommentWeb = await req('/api/delete-comment.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': bobToken5 },
+    body: JSON.stringify({ comment_id: bobWebCommentId }),
+  });
+  check('bob can delete his comment through the web api', bobDeleteCommentWeb.status === 200, bobDeleteCommentWeb.text.slice(0, 120));
+  await login(ALICE + '@example.com');
+  await req('/home');
+  const afterWebCommentDelete = JSON.parse((await req('/api/notifications.php')).text);
+  check(
+    'web comment delete removes its notification',
+    !(afterWebCommentDelete.notifications || []).some((n) => n.kind === 'comment' && n.comment && n.comment.id === bobWebCommentId),
+    JSON.stringify(afterWebCommentDelete.notifications || []).slice(0, 300)
+  );
+
   // --- Reposts and quote posts ---
   await login(ALICE + '@example.com');
   const rh = await req('/home');

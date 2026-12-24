@@ -4,7 +4,15 @@ import { json, jsonError, e, nl2br, timeAgo, avatarUrl, postImageUrl, nowIso } f
 import { csrfValid, isModerator } from './auth.js';
 import { fetchPostPage, postStats, renderPostCard, resolvePostTarget, deletePostTree } from './feed.js';
 import { saveUpload } from './uploads.js';
-import { notifyNewPost, listNotifications, unreadCount } from './notifications.js';
+import {
+  notifyNewPost,
+  notifyLike,
+  removeLikeNotification,
+  notifyComment,
+  removeCommentNotification,
+  listNotifications,
+  unreadCount,
+} from './notifications.js';
 
 function requireLoginApi(session) {
   if (!session.user) {
@@ -98,6 +106,7 @@ async function commentsApi(request, env, url, session) {
     )
       .bind(postId, session.user.id, content, created)
       .first();
+    await notifyComment(env, session.user.id, postId, Number(row.id));
     const stats = await postStats(env, postId, Number(session.user.id));
 
     return json({
@@ -167,11 +176,13 @@ async function likeApi(request, env, session) {
   let liked;
   if (existing) {
     await env.DB.prepare('DELETE FROM likes WHERE id = ?').bind(existing.id).run();
+    await removeLikeNotification(env, session.user.id, postId);
     liked = false;
   } else {
     await env.DB.prepare('INSERT INTO likes (post_id, user_id, created_at) VALUES (?, ?, ?)')
       .bind(postId, session.user.id, nowIso())
       .run();
+    await notifyLike(env, session.user.id, postId);
     liked = true;
   }
 
@@ -322,6 +333,7 @@ async function deleteCommentApi(request, env, session) {
   )
     .bind(session.user.id, nowIso(), commentId)
     .run();
+  await removeCommentNotification(env, commentId);
   await env.DB.prepare('DELETE FROM comments WHERE id = ?').bind(commentId).run();
 
   const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM comments WHERE post_id = ?')
@@ -399,6 +411,9 @@ async function notificationsApi(request, env, url, session) {
         latest_id: list.latest_id,
         notifications: list.notifications.map((row) => {
           const postId = Number(row.post_id);
+          const comment = row.comment_id
+            ? { id: Number(row.comment_id), content: row.comment_content || '' }
+            : null;
           return {
             id: Number(row.id),
             kind: row.kind,
@@ -412,6 +427,7 @@ async function notificationsApi(request, env, url, session) {
               avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
               profile_url: `/profile.php?u=${encodeURIComponent(row.username)}`,
             },
+            comment,
             post: {
               id: postId,
               content: row.content || '',
