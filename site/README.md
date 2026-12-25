@@ -139,6 +139,11 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
   30 wrong passwords in 15 minutes. Over the limit it answers `429` with `Retry-After`.
 - The signup form allows 10 new accounts from one address in an hour. Both form limits use the
   `api_rate` table, like the public API limit. Code: `src/limits.js`.
+- New posts are limited to 40 per account in an hour. All accounts together can make new posts
+  only while their notifications stay under 10,000 rows in a UTC day. Each new post writes one
+  notification row for every active user except the author, so the daily database write allowance
+  of 20,000 rows cannot be used up by a burst. Over a limit the web API answers `429` with
+  `Retry-After`, and the public API answers `429` with `code: "rate_limited"`. Code: `src/limits.js`.
 - Session and CSRF handling match the PHP app: a session row holds the CSRF token, and every
   form and JSON write checks it.
 - Uploaded images are checked by their first bytes, not by the file name, and are limited to 5 MB.

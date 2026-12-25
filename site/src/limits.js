@@ -1,4 +1,4 @@
-// Rate limits for the sign-in and sign-up forms. The counts live in api_rate,
+// Rate limits for sign-in, sign-up and new posts. The counts live in api_rate,
 // the same table as the public API limit.
 
 const LOGIN_WINDOW_SECONDS = 15 * 60;
@@ -8,6 +8,15 @@ const LOGIN_IP_LIMIT = 30;
 const REGISTER_WINDOW_SECONDS = 60 * 60;
 // New accounts allowed from one address in one hour.
 const REGISTER_LIMIT = 10;
+const POST_USER_WINDOW_SECONDS = 60 * 60;
+// New posts allowed for one account in one hour.
+const POST_USER_LIMIT = 40;
+const POST_DAY_WINDOW_SECONDS = 24 * 60 * 60;
+// Notification rows that new posts may write in one UTC day. Each new post
+// writes one row for every active user except the author. The daily database
+// write allowance is 20000 rows, so this holds new-post notifications to half
+// of it and leaves the rest for all other writes.
+const POST_DAY_ROWS = 10000;
 
 export function clientAddress(request) {
   const raw = String(request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || '');
@@ -46,6 +55,10 @@ export async function clearCount(env, key) {
 }
 
 function waitText(seconds) {
+  if (seconds >= 60 * 60) {
+    const hours = Math.ceil(seconds / (60 * 60));
+    return hours === 1 ? '1 hour' : hours + ' hours';
+  }
   const minutes = Math.max(1, Math.ceil(seconds / 60));
   return minutes === 1 ? '1 minute' : minutes + ' minutes';
 }
@@ -139,5 +152,59 @@ export async function addRegistration(env, request) {
     await addCount(env, `register:ip:${clientAddress(request)}`, windowStart);
   } catch (err) {
     console.error('register limit count failed', err && err.message ? err.message : err);
+  }
+}
+
+/**
+ * Checks the new-post limits for one account and for the whole site today.
+ * Each new post writes a notification row for every active user except the
+ * author, so a burst must stop before it uses up the daily write allowance.
+ * Returns null when the post may go on, or { retryAfter, error } when blocked.
+ */
+export async function postBlock(env, userId) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  try {
+    const userWindowStart = windowStartFor(nowSec, POST_USER_WINDOW_SECONDS);
+    const userCount = await readCount(env, `post:user:${Number(userId)}`, userWindowStart);
+    if (userCount >= POST_USER_LIMIT) {
+      const wait = Math.max(1, userWindowStart + POST_USER_WINDOW_SECONDS - nowSec);
+      return {
+        retryAfter: wait,
+        error: `You are posting too fast. Try again in ${waitText(wait)}.`,
+      };
+    }
+    const dayStart = windowStartFor(nowSec, POST_DAY_WINDOW_SECONDS);
+    const dayCount = await readCount(env, 'post:day', dayStart);
+    const users = await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE status = 'active'").first();
+    const fanout = Math.max(1, Number(users ? users.n : 0) - 1);
+    const dayLimit = Math.max(1, Math.floor(POST_DAY_ROWS / fanout));
+    if (dayCount >= dayLimit) {
+      const wait = Math.max(1, dayStart + POST_DAY_WINDOW_SECONDS - nowSec);
+      return {
+        retryAfter: wait,
+        error: `This site has reached its limit of new posts for today. Try again in ${waitText(wait)}.`,
+      };
+    }
+  } catch (err) {
+    // If the counter cannot be read, a post still works.
+    console.error('post limit check failed', err && err.message ? err.message : err);
+    return null;
+  }
+  return null;
+}
+
+/** Counts one new post for the account and for the site today. */
+export async function addPost(env, userId) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const counters = [
+    [`post:user:${Number(userId)}`, POST_USER_WINDOW_SECONDS],
+    ['post:day', POST_DAY_WINDOW_SECONDS],
+  ];
+  for (const [key, windowSeconds] of counters) {
+    try {
+      await addCount(env, key, windowStartFor(nowSec, windowSeconds));
+    } catch (err) {
+      console.error('post limit count failed', err && err.message ? err.message : err);
+    }
   }
 }

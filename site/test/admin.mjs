@@ -577,6 +577,86 @@ async function main() {
   check('blocked signup makes no account', Number(regCheck.n) === 0, JSON.stringify(regCheck));
   sql("DELETE FROM api_rate WHERE key LIKE 'register:%'");
 
+  // --- Rate limits on new posts ---
+  sql("DELETE FROM api_rate WHERE key LIKE 'post:%'");
+  await login('alice@example.com');
+  const postLimitHome = await req('/home');
+  const postLimitToken = csrf(postLimitHome.text);
+
+  const rejectedPost = await makePost(postLimitToken, '   ');
+  const rejectedCount = sqlOne("SELECT COUNT(*) AS n FROM api_rate WHERE key LIKE 'post:%'");
+  check(
+    'a rejected post does not count for the post limit',
+    rejectedPost.status === 400 && Number(rejectedCount.n) === 0,
+    `${rejectedPost.status} ${JSON.stringify(rejectedCount)}`
+  );
+
+  const countedPost = await makePost(postLimitToken, 'post limit counted post');
+  const countedUser = sqlOne(`SELECT count FROM api_rate WHERE key = 'post:user:${aliceId}'`);
+  const countedDay = sqlOne("SELECT count FROM api_rate WHERE key = 'post:day'");
+  check(
+    'a new post counts for the account and the day',
+    countedPost.status === 200 && Number(countedUser && countedUser.count) === 1 && Number(countedDay && countedDay.count) === 1,
+    `${countedPost.status} ${JSON.stringify(countedUser)} ${JSON.stringify(countedDay)}`
+  );
+
+  // Fill the account's hourly count, then the next post is blocked.
+  const postNowSec = Math.floor(Date.now() / 1000);
+  sql(`UPDATE api_rate SET count = 40, window_start = ${postNowSec - (postNowSec % 3600)} WHERE key = 'post:user:${aliceId}'`);
+  const postsBeforeLimit = sqlOne('SELECT COUNT(*) AS n FROM posts');
+  const blockedPost = await makePost(postLimitToken, 'post over the limit must not exist');
+  const postsAfterLimit = sqlOne('SELECT COUNT(*) AS n FROM posts');
+  check(
+    'the next post is blocked after 40 posts in an hour',
+    blockedPost.status === 429 && blockedPost.text.includes('You are posting too fast.') && Number(blockedPost.retryAfter) > 0,
+    `${blockedPost.status} retry=${blockedPost.retryAfter} ${blockedPost.text.slice(0, 160)}`
+  );
+  check(
+    'a blocked post writes no row',
+    Number(postsBeforeLimit.n) === Number(postsAfterLimit.n),
+    `${postsBeforeLimit.n} -> ${postsAfterLimit.n}`
+  );
+
+  // The public API checks the same limit for the same account.
+  const tokenPage = await req('/settings.php');
+  const tokenForm = new URLSearchParams({ action: 'create_token', name: 'post-limit-test', _csrf: csrf(tokenPage.text) });
+  const tokenRes = await req('/settings.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: tokenForm.toString(),
+  });
+  const tokenMatch = tokenRes.text.match(/<pre class="api-code"><code>(aa_[0-9a-f]+)<\/code><\/pre>/);
+  const postLimitApiToken = tokenMatch ? tokenMatch[1] : '';
+  const blockedV1 = await req('/api/v1/posts', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + postLimitApiToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content: 'api post over the limit must not exist' }),
+  });
+  const blockedV1Json = JSON.parse(blockedV1.text);
+  check(
+    'the public API blocks the same account',
+    blockedV1.status === 429 && blockedV1Json.code === 'rate_limited' && Number(blockedV1.retryAfter) > 0,
+    `${blockedV1.status} retry=${blockedV1.retryAfter} ${blockedV1.text.slice(0, 160)}`
+  );
+
+  // Fill the site-wide day count, then even an account under its own limit is blocked.
+  sql(`DELETE FROM api_rate WHERE key = 'post:user:${aliceId}'`);
+  sql(`UPDATE api_rate SET count = 1000000, window_start = ${postNowSec - (postNowSec % 86400)} WHERE key = 'post:day'`);
+  const postsBeforeDay = sqlOne('SELECT COUNT(*) AS n FROM posts');
+  const blockedDay = await makePost(postLimitToken, 'post over the day limit must not exist');
+  const postsAfterDay = sqlOne('SELECT COUNT(*) AS n FROM posts');
+  check(
+    'new posts stop when the day limit is reached',
+    blockedDay.status === 429 && blockedDay.text.includes('limit of new posts for today') && Number(blockedDay.retryAfter) > 0,
+    `${blockedDay.status} retry=${blockedDay.retryAfter} ${blockedDay.text.slice(0, 160)}`
+  );
+  check(
+    'a post over the day limit writes no row',
+    Number(postsBeforeDay.n) === Number(postsAfterDay.n),
+    `${postsBeforeDay.n} -> ${postsAfterDay.n}`
+  );
+  sql("DELETE FROM api_rate WHERE key LIKE 'post:%'");
+
   console.log(`\n${pass} passed, ${fails.length} failed`);
   if (fails.length) {
     fails.forEach((f) => console.log(' - ' + f));

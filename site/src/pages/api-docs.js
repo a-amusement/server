@@ -83,6 +83,7 @@ export function apiDocsPage(user, csrf, origin) {
                 </tbody>
             </table>
             <p class="muted">Slow down when <code>X-RateLimit-Remaining</code> is low. Read the header and wait. Do not retry at once.</p>
+            <p>New posts have their own limits: 40 posts an hour for one account, and a site-wide daily limit that holds new-post notifications to half of the daily database write allowance. Over a post limit the API answers <code>429</code> with <code>Retry-After</code> and the same <code>rate_limited</code> code.</p>
         </div>
 
         <div class="profile-card">

@@ -4,6 +4,7 @@ import { json, jsonError, e, nl2br, timeAgo, avatarUrl, postImageUrl, nowIso } f
 import { csrfValid, isModerator } from './auth.js';
 import { fetchPostPage, postStats, renderPostCard, resolvePostTarget, deletePostTree } from './feed.js';
 import { saveUpload } from './uploads.js';
+import { postBlock, addPost } from './limits.js';
 import {
   notifyNewPost,
   notifyLike,
@@ -44,6 +45,12 @@ async function postsApi(request, env, session) {
   if (!csrfValid(request, session, form)) {
     return jsonError('Your session expired. Reload the page and try again.', 419);
   }
+  const limited = await postBlock(env, session.user.id);
+  if (limited) {
+    const res = jsonError(limited.error, 429);
+    res.headers.set('Retry-After', String(limited.retryAfter));
+    return res;
+  }
 
   const content = String(form.get('content') || '').trim();
   const file = form.get('image');
@@ -80,6 +87,7 @@ async function postsApi(request, env, session) {
     .bind(session.user.id, content, imagePath, quotePostId || null, created, created)
     .first();
 
+  await addPost(env, session.user.id);
   await notifyNewPost(env, session.user.id, Number(row.id));
   return json({ ok: true, post_id: Number(row.id) });
 }

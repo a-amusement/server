@@ -5,6 +5,7 @@
 import { nowIso, avatarUrl, postImageUrl } from './util.js';
 import { fetchPosts, postCursor, attachPostRefs, deletePostTree, resolvePostTarget } from './feed.js';
 import { saveUpload } from './uploads.js';
+import { postBlock, addPost } from './limits.js';
 import { cleanQuery, queryLength, searchUsers, searchPostPage } from './search.js';
 import { getTrends, TREND_WINDOW_DAYS } from './trends.js';
 import {
@@ -442,6 +443,21 @@ async function routeApiV1(request, env, url, who) {
 
     if (method === 'POST') {
       if (!who) return fail('Authentication required. Send a token in the Authorization header.', 401, 'unauthorized');
+      const limited = await postBlock(env, who.user.id);
+      if (limited) {
+        return new Response(
+          JSON.stringify({ ok: false, error: limited.error, code: 'rate_limited' }),
+          {
+            status: 429,
+            headers: {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'Retry-After': String(limited.retryAfter),
+              ...CORS,
+            },
+          }
+        );
+      }
       const input = await readInput(request);
       const content = input.text('content');
       const file = input.fields ? input.fields.get('image') : null;
@@ -474,6 +490,7 @@ async function routeApiV1(request, env, url, who) {
         .bind(who.user.id, content, imagePath, quotePostId || null, created, created)
         .first();
 
+      await addPost(env, who.user.id);
       await notifyNewPost(env, who.user.id, Number(row.id));
       const post = await findPost(env, Number(row.id), who.user.id);
       return reply({ ok: true, post: publicPost(post, base) }, 201);
