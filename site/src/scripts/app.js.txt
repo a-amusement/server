@@ -618,13 +618,21 @@
     // Open a /home#post-N link when the post is on an older feed page.
     let hashLoad = 0;
 
+    function findHashPost(id) {
+      return document.getElementById('post-' + id);
+    }
+
+    function postIsNewerThanFeed(id) {
+      const first = document.querySelector('.post-card[data-post-id]');
+      return Boolean(first && Number(id) > Number(first.dataset.postId));
+    }
+
     async function openHashPost() {
       if (window.location.pathname !== '/home') return;
       const match = /^#post-(\d+)$/.exec(window.location.hash || '');
       if (!match) return;
       const run = ++hashLoad;
-      const findPost = () => document.getElementById('post-' + match[1]);
-      while (!findPost() && run === hashLoad) {
+      while (!findHashPost(match[1]) && run === hashLoad) {
         let added = false;
         try {
           added = await loadOlderPage();
@@ -633,13 +641,21 @@
         }
         if (!added) return;
       }
-      const post = findPost();
+      const post = findHashPost(match[1]);
       if (post && run === hashLoad) {
         post.scrollIntoView({ block: 'center' });
       }
     }
 
-    window.addEventListener('hashchange', openHashPost);
+    window.addEventListener('hashchange', () => {
+      // A post added after the feed loaded is not on the page yet. Reload to get it.
+      const match = /^#post-(\d+)$/.exec(window.location.hash || '');
+      if (match && !findHashPost(match[1]) && postIsNewerThanFeed(match[1])) {
+        window.location.reload();
+        return;
+      }
+      openHashPost();
+    });
     openHashPost();
 
     // On a narrow screen the welcome card sits above the feed. Slide it away after a short scroll.
