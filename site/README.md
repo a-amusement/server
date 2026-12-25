@@ -108,6 +108,8 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
 - Signed-in pages show a bell with an unread count. The page checks `/api/notifications.php` every
   15 seconds while it is open. A new post shows a toast, and a browser Notification when the user
   turns alerts on in the bell panel. Alerts work while the site is open in a tab.
+- Clicking the toast, a bell item or the browser alert marks that notification read and opens
+  the post. When the post is on an older feed page, `/home` loads older pages until it shows.
 - `/api/notifications.php` needs the session cookie, and CSRF for `mark_read` / `mark_all`.
 - Code: `src/notifications.js`, the bell in `src/layout.js`, and the client code in `assets/js/app.js`.
 - Service worker: `assets/js/sw.js` is served at `/sw.js` and registered on signed-in pages.

@@ -206,8 +206,9 @@
           icon: '/assets/img/logo.svg',
           tag: 'aa-notif-' + Number(n.id),
         });
-        note.onclick = () => {
+        note.onclick = async () => {
           window.focus();
+          await markRead(n);
           window.location.href = n.post.url;
         };
       } catch (err) {
@@ -561,34 +562,85 @@
     bindPostActions(document);
 
     const loadMore = document.getElementById('load-more');
+    let olderPromise = null;
+
+    async function fetchOlderPage() {
+      if (!loadMore || !loadMore.isConnected) return false;
+      const cursor = loadMore.dataset.cursor || '';
+      const user = loadMore.dataset.user || '';
+      const wrap = loadMore.closest('.load-more-wrap');
+      if (!wrap || !cursor) return false;
+      loadMore.disabled = true;
+      let added = false;
+      try {
+        const url = `/api/feed.php?before=${encodeURIComponent(cursor)}` + (user ? `&user=${encodeURIComponent(user)}` : '');
+        const data = await api(url);
+        const holder = document.createElement('div');
+        holder.innerHTML = data.html;
+        [...holder.children].forEach((card) => {
+          wrap.parentNode.insertBefore(card, wrap);
+          bindPostActions(card);
+          added = true;
+        });
+        // Stop when the server says there is no more, or when the cursor did not move.
+        if (data.has_more && data.next_cursor && data.next_cursor !== cursor) {
+          loadMore.dataset.cursor = data.next_cursor;
+          loadMore.disabled = false;
+        } else {
+          wrap.remove();
+        }
+      } catch (err) {
+        loadMore.disabled = false;
+        throw err;
+      }
+      return added;
+    }
+
+    function loadOlderPage() {
+      if (!olderPromise) {
+        olderPromise = fetchOlderPage().finally(() => {
+          olderPromise = null;
+        });
+      }
+      return olderPromise;
+    }
+
     if (loadMore) {
       loadMore.addEventListener('click', async () => {
-        const cursor = loadMore.dataset.cursor || '';
-        const user = loadMore.dataset.user || '';
-        const wrap = loadMore.closest('.load-more-wrap');
-        loadMore.disabled = true;
         try {
-          const url = `/api/feed.php?before=${encodeURIComponent(cursor)}` + (user ? `&user=${encodeURIComponent(user)}` : '');
-          const data = await api(url);
-          const holder = document.createElement('div');
-          holder.innerHTML = data.html;
-          [...holder.children].forEach((card) => {
-            wrap.parentNode.insertBefore(card, wrap);
-            bindPostActions(card);
-          });
-          // Stop when the server says there is no more, or when the cursor did not move.
-          if (data.has_more && data.next_cursor && data.next_cursor !== cursor) {
-            loadMore.dataset.cursor = data.next_cursor;
-            loadMore.disabled = false;
-          } else {
-            wrap.remove();
-          }
+          await loadOlderPage();
         } catch (err) {
           alert(err.message);
-          loadMore.disabled = false;
         }
       });
     }
+
+    // Open a /home#post-N link when the post is on an older feed page.
+    let hashLoad = 0;
+
+    async function openHashPost() {
+      if (window.location.pathname !== '/home') return;
+      const match = /^#post-(\d+)$/.exec(window.location.hash || '');
+      if (!match) return;
+      const run = ++hashLoad;
+      const findPost = () => document.getElementById('post-' + match[1]);
+      while (!findPost() && run === hashLoad) {
+        let added = false;
+        try {
+          added = await loadOlderPage();
+        } catch (err) {
+          return;
+        }
+        if (!added) return;
+      }
+      const post = findPost();
+      if (post && run === hashLoad) {
+        post.scrollIntoView({ block: 'center' });
+      }
+    }
+
+    window.addEventListener('hashchange', openHashPost);
+    openHashPost();
 
     // On a narrow screen the welcome card sits above the feed. Slide it away after a short scroll.
     const welcomeCard = document.querySelector('.welcome-card');
