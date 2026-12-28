@@ -2,7 +2,7 @@
 // Clients sign in with a personal token: Authorization: Bearer aa_<hex>.
 // The same code serves preview and production. See pages/api-docs.js.
 
-import { nowIso, avatarUrl, postImageUrl } from './util.js';
+import { nowIso, avatarUrl, bannerUrl, postImageUrl } from './util.js';
 import { fetchPosts, postCursor, attachPostRefs, deletePostTree, resolvePostTarget } from './feed.js';
 import { saveUpload } from './uploads.js';
 import { postBlock, addPost } from './limits.js';
@@ -65,7 +65,7 @@ export async function userForToken(env, request) {
   const hash = await hashToken(token);
   const row = await env.DB.prepare(
     `SELECT t.id AS token_id, t.last_used_at, u.id, u.username, u.email, u.display_name, u.bio,
-            u.avatar_path, u.role, u.created_at
+            u.avatar_path, u.banner_path, u.role, u.created_at
      FROM api_tokens t
      JOIN users u ON u.id = t.user_id
      WHERE t.token_hash = ? AND u.status = 'active'`
@@ -81,6 +81,7 @@ export async function userForToken(env, request) {
     display_name: row.display_name,
     bio: row.bio,
     avatar_path: row.avatar_path,
+    banner_path: row.banner_path,
     role: row.role,
     created_at: row.created_at,
   };
@@ -102,6 +103,7 @@ function publicUser(user, base, extra = {}) {
     display_name: user.display_name || user.username,
     bio: user.bio || '',
     avatar_url: avatarUrl(user),
+    banner_url: user.banner_path ? bannerUrl(user) : null,
     role: user.role,
     created_at: user.created_at,
     profile_url: `${base}/profile.php?u=${encodeURIComponent(user.username)}`,
@@ -220,7 +222,7 @@ function decodeCursor(value) {
 
 async function userByName(env, username) {
   return env.DB.prepare(
-    "SELECT id, username, display_name, bio, avatar_path, role, created_at FROM users WHERE lower(username) = lower(?) AND status <> 'terminated'"
+    "SELECT id, username, display_name, bio, avatar_path, banner_path, role, created_at FROM users WHERE lower(username) = lower(?) AND status <> 'terminated'"
   )
     .bind(username)
     .first();

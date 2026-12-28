@@ -1,7 +1,7 @@
 // Settings and admin pages, copied from settings.php and admin.php.
 
 import { pageStart, pageEnd, appHeader } from '../layout.js';
-import { e, nl2br, timeAgo, shorten } from '../util.js';
+import { e, nl2br, timeAgo, shorten, bannerUrl } from '../util.js';
 import { csrfField } from '../auth.js';
 
 export function settingsPage(
@@ -68,6 +68,21 @@ export function settingsPage(
                     Avatar
                     <input type="file" name="avatar" accept="image/jpeg,image/png,image/gif,image/webp">
                 </label>
+                <div>
+                    <label>
+                        Banner
+                        ${user.banner_path ? `<img src="${e(bannerUrl(user))}" alt="Current banner" class="banner-preview">` : ''}
+                        <input type="file" name="banner" accept="image/jpeg,image/png,image/gif,image/webp">
+                    </label>
+                    ${
+                      user.banner_path
+                        ? `<label class="banner-remove">
+                        <input type="checkbox" name="remove_banner" value="1">
+                        Remove banner (use the default)
+                    </label>`
+                        : ''
+                    }
+                </div>
                 <div>
                     <span>Theme preference</span>
                     <div class="theme-picker">
@@ -165,6 +180,7 @@ export function adminPage(
   {
     isAdmin = true,
     users = [],
+    appeals = [],
     reports = [],
     recentPosts = [],
     cards = [],
@@ -198,12 +214,19 @@ export function adminPage(
                                     <input type="hidden" name="user_id" value="${Number(row.id)}">
                                     <button type="submit" class="btn btn-ghost btn-sm">${status === 'active' ? 'Suspend' : 'Restore'}</button>
                                 </form>
-                                <form method="post" class="inline-form" onsubmit="return confirm('Terminate this account? Its posts and comments will be deleted.');">
-                                    ${csrfField(csrf)}
-                                    <input type="hidden" name="action" value="terminate_user">
-                                    <input type="hidden" name="user_id" value="${Number(row.id)}">
-                                    <button type="submit" class="btn btn-ghost btn-sm btn-danger">Terminate</button>
-                                </form>`;
+                                <details class="admin-terminate">
+                                    <summary class="btn btn-ghost btn-sm btn-danger">Terminate</summary>
+                                    <form method="post" class="admin-terminate-form" onsubmit="return confirm('Terminate this account? Its posts and comments will be deleted.');">
+                                        ${csrfField(csrf)}
+                                        <input type="hidden" name="action" value="terminate_user">
+                                        <input type="hidden" name="user_id" value="${Number(row.id)}">
+                                        <label>
+                                            Reason (shown to the user)
+                                            <textarea name="reason" rows="2" maxlength="300" required></textarea>
+                                        </label>
+                                        <button type="submit" class="btn btn-ghost btn-sm btn-danger">Terminate account</button>
+                                    </form>
+                                </details>`;
       }
       return `<tr>
                             <td>
@@ -230,6 +253,34 @@ export function adminPage(
                         </tr>`;
     })
     .join('\n                        ');
+
+  const appealRows = appeals
+    .map(
+      (appeal) => `<div class="admin-report-row admin-appeal-row" data-appeal-id="${Number(appeal.id)}">
+                <div class="admin-report-body">
+                    <span class="report-kind">Appeal</span>
+                    <strong>@${e(appeal.username)}</strong>
+                    <span class="muted"> · sent ${e(timeAgo(appeal.created_at))}</span>
+                    <p>${nl2br(appeal.message)}</p>
+                    ${appeal.status_reason ? `<p class="muted">Terminated for: ${e(appeal.status_reason)}</p>` : ''}
+                </div>
+                <div class="admin-report-actions">
+                    <form method="post" class="inline-form" onsubmit="return confirm('Accept this appeal and restore the account?');">
+                        ${csrfField(csrf)}
+                        <input type="hidden" name="action" value="accept_appeal">
+                        <input type="hidden" name="appeal_id" value="${Number(appeal.id)}">
+                        <button type="submit" class="btn btn-ghost btn-sm">Accept</button>
+                    </form>
+                    <form method="post" class="inline-form">
+                        ${csrfField(csrf)}
+                        <input type="hidden" name="action" value="deny_appeal">
+                        <input type="hidden" name="appeal_id" value="${Number(appeal.id)}">
+                        <button type="submit" class="btn btn-ghost btn-sm">Deny</button>
+                    </form>
+                </div>
+            </div>`
+    )
+    .join('\n            ');
 
   const reportRows = reports
     .map((report) => {
@@ -335,7 +386,7 @@ export function adminPage(
     ? `
         <div class="profile-card">
             <h2>Users</h2>
-            <p class="muted">Suspend stops a user from signing in. Terminate closes the account and deletes its posts, comments, likes and tokens.</p>
+            <p class="muted">Suspend stops a user from signing in. Terminate closes the account and deletes its posts, comments, likes and tokens. The reason shows on the terminated screen.</p>
             <div class="admin-table-wrap">
                 <table class="admin-table">
                     <thead>
@@ -351,6 +402,15 @@ export function adminPage(
                     </tbody>
                 </table>
             </div>
+        </div>`
+    : '';
+
+  const appealsSection = isAdmin
+    ? `
+        <div class="profile-card" id="appeals">
+            <h2>Appeals</h2>
+            <p class="muted">Open appeals from terminated accounts. Accept restores the account. Deny keeps it terminated.</p>
+            ${appeals.length ? appealRows : '<p class="muted">No open appeals.</p>'}
         </div>`
     : '';
 
@@ -391,6 +451,7 @@ export function adminPage(
         </div>
 ${signupCard}
 ${usersSection}
+${appealsSection}
 
         <div class="profile-card" id="reports">
             <h2>Reports</h2>

@@ -13,8 +13,10 @@ const SCHEMA = [
     display_name TEXT NOT NULL DEFAULT '',
     bio TEXT NOT NULL DEFAULT '',
     avatar_path TEXT NOT NULL DEFAULT '',
+    banner_path TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'moderator', 'admin')),
     status TEXT NOT NULL DEFAULT 'active',
+    status_reason TEXT NOT NULL DEFAULT '',
     theme TEXT NOT NULL DEFAULT 'system' CHECK (theme IN ('light', 'dark', 'system')),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -101,6 +103,16 @@ const SCHEMA = [
     created_at TEXT NOT NULL,
     CHECK (post_id IS NOT NULL OR comment_id IS NOT NULL)
   )`,
+  // Appeals from terminated accounts. An admin accepts or denies each one.
+  `CREATE TABLE IF NOT EXISTS appeals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    message TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'accepted', 'denied')),
+    resolved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    resolved_at TEXT,
+    created_at TEXT NOT NULL
+  )`,
   // Site-wide settings, such as the temporary signup switch.
   `CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
@@ -125,6 +137,8 @@ const SCHEMA = [
   'CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, created_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_reports_post_id ON reports(post_id)',
   'CREATE INDEX IF NOT EXISTS idx_reports_comment_id ON reports(comment_id)',
+  'CREATE INDEX IF NOT EXISTS idx_appeals_user ON appeals(user_id, id DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_appeals_status ON appeals(status, created_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_posts_user_id ON posts(user_id)',
   'CREATE INDEX IF NOT EXISTS idx_posts_created_at ON posts(created_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_comments_post_id ON comments(post_id)',
@@ -151,13 +165,17 @@ async function ensureCards(env) {
   await env.DB.batch(statements);
 }
 
-// Older databases have no users.status column yet. Add it once.
+// Older databases have no users.status, status_reason or banner_path column yet. Add them once.
 async function ensureUserColumns(env) {
   const { results } = await env.DB.prepare('PRAGMA table_info(users)').all();
   const names = new Set((results || []).map((col) => col.name));
-  if (!names.has('status')) {
+  const missing = [];
+  if (!names.has('status')) missing.push("status TEXT NOT NULL DEFAULT 'active'");
+  if (!names.has('status_reason')) missing.push("status_reason TEXT NOT NULL DEFAULT ''");
+  if (!names.has('banner_path')) missing.push("banner_path TEXT NOT NULL DEFAULT ''");
+  for (const column of missing) {
     try {
-      await env.DB.prepare("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'").run();
+      await env.DB.prepare(`ALTER TABLE users ADD COLUMN ${column}`).run();
     } catch (err) {
       // Another request may have added the column first.
       if (!/duplicate column/i.test(String(err && err.message))) throw err;

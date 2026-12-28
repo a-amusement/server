@@ -87,7 +87,7 @@ function cookieHeader(url, value, maxAge) {
 export async function loadSession(request, env, url) {
   const cookies = parseCookies(request.headers.get('Cookie'));
   const sid = cookies[SESSION_COOKIE] || '';
-  const session = { id: '', csrf: '', user: null, setCookie: null };
+  const session = { id: '', csrf: '', user: null, terminatedUser: null, setCookie: null };
 
   if (sid) {
     const row = await env.DB.prepare('SELECT id, user_id, csrf, expires_at FROM sessions WHERE id = ?')
@@ -98,12 +98,15 @@ export async function loadSession(request, env, url) {
       session.csrf = row.csrf;
       if (row.user_id) {
         const user = await env.DB.prepare(
-          'SELECT id, username, email, display_name, bio, avatar_path, role, status, theme, created_at FROM users WHERE id = ?'
+          'SELECT id, username, email, display_name, bio, avatar_path, banner_path, role, status, status_reason, theme, created_at FROM users WHERE id = ?'
         )
           .bind(row.user_id)
           .first();
-        if (user && user.status && user.status !== 'active') {
-          // Suspended and terminated accounts are signed out at once.
+        if (user && user.status === 'terminated') {
+          // Keep this session only for the terminated screen and its appeal form.
+          session.terminatedUser = user;
+        } else if (user && user.status && user.status !== 'active') {
+          // Suspended accounts are signed out at once.
           await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sid).run();
           session.id = '';
           session.csrf = '';
@@ -148,6 +151,7 @@ export async function destroySession(env, session) {
   session.id = '';
   session.csrf = '';
   session.user = null;
+  session.terminatedUser = null;
   session.setCookie = session.clearCookie();
 }
 

@@ -43,6 +43,12 @@ export function avatarUrl(user) {
   return '/' + String(user.avatar_path).replace(/^\/+/, '');
 }
 
+/** Path of a profile banner, or an empty string when the profile has none. */
+export function bannerUrl(user) {
+  if (!user || !user.banner_path) return '';
+  return '/' + String(user.banner_path).replace(/^\/+/, '');
+}
+
 /** The default picture, drawn inline so it reads the theme colours of the page. */
 export function defaultAvatarHtml(cls = 'avatar') {
   return `<svg class="${cls}" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><circle cx="32" cy="32" r="32" fill="var(--surface-2)"/><circle cx="32" cy="26" r="10" fill="var(--muted)"/><ellipse cx="32" cy="50" rx="18" ry="12" fill="var(--muted)"/></svg>`;

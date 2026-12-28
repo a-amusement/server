@@ -1,6 +1,6 @@
 // Feed queries and the post card markup, the same behaviour as the PHP version.
 
-import { e, timeAgo, avatarHtml, postImageUrl, nowIso } from './util.js';
+import { e, nl2br, timeAgo, avatarHtml, postImageUrl, nowIso } from './util.js';
 import { isModerator } from './auth.js';
 import { linkifyContent } from './trends.js';
 
@@ -123,6 +123,41 @@ export async function fetchPostForQuote(env, postId, viewerId = null) {
   return rows[0];
 }
 
+// One post with its repost and quote links, for the post page. A repost link
+// opens the original post.
+export async function fetchPostById(env, postId, viewerId = null) {
+  const targetId = await resolvePostTarget(env, postId);
+  if (!targetId) return null;
+  const rows = await fetchRowsByIds(env, [targetId], viewerId);
+  if (!rows.length) return null;
+  await attachPostRefs(env, rows, viewerId);
+  return rows[0];
+}
+
+// Comments of one post, oldest first, with the actions this viewer can use.
+export async function fetchPostComments(env, postId, viewer = null) {
+  const { results } = await env.DB.prepare(
+    `SELECT c.id, c.user_id, c.content, c.created_at, u.username, u.display_name, u.avatar_path
+     FROM comments c
+     JOIN users u ON u.id = c.user_id
+     WHERE c.post_id = ?
+     ORDER BY c.created_at ASC`
+  )
+    .bind(postId)
+    .all();
+  return (results || []).map((row) => ({
+    id: Number(row.id),
+    user_id: Number(row.user_id),
+    username: row.username,
+    display_name: row.display_name,
+    content: row.content,
+    avatar_path: row.avatar_path,
+    time_ago: timeAgo(row.created_at),
+    can_delete: Boolean(viewer && (Number(viewer.id) === Number(row.user_id) || isModerator(viewer))),
+    can_report: Boolean(viewer && Number(viewer.id) !== Number(row.user_id)),
+  }));
+}
+
 // Removes a post, its reposts, and its open reports. Quote posts stay up, with
 // the quote removed, so their own words are not lost.
 export async function deletePostTree(env, postId, actorId) {
@@ -224,11 +259,11 @@ export function renderEmbeddedPost(post, depth = 0) {
   if (!post) return '';
   const name = post.display_name || post.username;
   const image = postImageUrl(post.image_path);
-  return `<div class="quote-card">
+  return `<div class="quote-card" data-quote-id="${Number(post.id)}">
         <div class="quote-head">
             ${avatarHtml({ avatar_path: post.avatar_path || '' }, 'avatar quote-avatar')}
             <strong>${e(name)}</strong>
-            <span class="handle">@${e(post.username)} · <time datetime="${e(post.created_at)}">${e(timeAgo(post.created_at))}</time></span>
+            <span class="handle">@${e(post.username)} · <a class="post-time-link" href="/post.php?id=${Number(post.id)}"><time datetime="${e(post.created_at)}">${e(timeAgo(post.created_at))}</time></a></span>
         </div>
         ${post.content ? `<p class="quote-content">${linkifyContent(post.content)}</p>` : ''}
         ${
@@ -242,7 +277,29 @@ export function renderEmbeddedPost(post, depth = 0) {
     </div>`;
 }
 
-export function renderPostCard(post, viewer) {
+// One comment, as the post page draws it before the page script runs.
+export function renderCommentItem(comment) {
+  const name = comment.display_name || comment.username;
+  const id = Number(comment.id);
+  const actions = [];
+  if (comment.can_delete) {
+    actions.push(`<button type="button" class="comment-action delete-comment" data-comment-id="${id}">Delete</button>`);
+  }
+  if (comment.can_report) {
+    actions.push(`<button type="button" class="comment-action report-comment" data-comment-id="${id}">Report</button>`);
+  }
+  return `<div class="comment-item">
+        ${avatarHtml({ avatar_path: comment.avatar_path || '' })}
+        <div class="comment-body">
+            <strong>${e(name)}</strong>
+            <span class="muted">@${e(comment.username)} · ${e(comment.time_ago)}</span>
+            <p>${nl2br(comment.content)}</p>
+            ${actions.length ? `<div class="comment-actions">${actions.join('')}</div>` : ''}
+        </div>
+    </div>`;
+}
+
+export function renderPostCard(post, viewer, { openComments = false, comments = null } = {}) {
   const source = post.repost_of ? post.repost_of : post;
   const reposter = post.repost_of ? post : null;
   const image = postImageUrl(source.image_path);
@@ -252,6 +309,12 @@ export function renderPostCard(post, viewer) {
   const id = Number(source.id);
   const repostCount = Number(source.reposts || 0);
   const quoteHtml = source.quote ? renderEmbeddedPost(source.quote) : '';
+  const panelClass = openComments ? 'comments-panel' : 'comments-panel hidden';
+  const commentsHtml = openComments
+    ? comments && comments.length
+      ? comments.map(renderCommentItem).join('\n')
+      : '<p class="muted">No comments yet.</p>'
+    : '';
 
   return `<article class="post-card" data-post-id="${id}" id="post-${id}">
     ${
@@ -262,15 +325,17 @@ export function renderPostCard(post, viewer) {
         : ''
     }
     <header class="post-header">
-        <a href="/profile.php?u=${e(source.username)}" class="post-author">
-            ${avatarHtml({ avatar_path: source.avatar_path || '' })}
+        <div class="post-author">
+            <a href="/profile.php?u=${e(source.username)}" class="post-author-avatar" aria-hidden="true" tabindex="-1">
+                ${avatarHtml({ avatar_path: source.avatar_path || '' })}
+            </a>
             <span class="author-meta">
-                <strong>${e(name)}</strong>
-                <span class="handle">@${e(source.username)} · <time datetime="${e(source.created_at)}">${e(
+                <a href="/profile.php?u=${e(source.username)}" class="post-author-name"><strong>${e(name)}</strong></a>
+                <span class="handle">@${e(source.username)} · <a class="post-time-link" href="/post.php?id=${id}"><time datetime="${e(source.created_at)}">${e(
                   timeAgo(source.created_at)
-                )}</time></span>
+                )}</time></a></span>
             </span>
-        </a>
+        </div>
         ${
           canDelete || canReport
             ? `<span class="post-header-actions">
@@ -318,8 +383,8 @@ export function renderPostCard(post, viewer) {
             <span class="count">${Number(source.likes || 0)}</span>
         </button>
     </footer>
-    <section class="comments-panel hidden" data-post-id="${id}">
-        <div class="comments-list"></div>
+    <section class="${panelClass}" data-post-id="${id}">
+        <div class="comments-list">${commentsHtml}</div>
         ${
           viewer
             ? `<form class="comment-form" data-post-id="${id}">

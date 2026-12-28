@@ -498,6 +498,10 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ post_id: Number(postId) }),
             });
+            if (window.location.pathname === '/post.php') {
+              window.location.href = '/home';
+              return;
+            }
             btn.closest('.post-card')?.remove();
           } catch (err) {
             alert(err.message);
@@ -556,6 +560,24 @@
       } catch (err) {
         alert(err.message);
       }
+    });
+
+    // Open a post page when a post is clicked. Buttons, links, forms and the comments stay as they are.
+    document.addEventListener('click', (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (target.closest('a, button, input, textarea, select, label, form, .comments-panel')) return;
+      const selection = window.getSelection ? String(window.getSelection()) : '';
+      if (selection) return;
+      const quote = target.closest('.quote-card');
+      if (quote && quote.closest('.compose-quote')) return;
+      const card = quote ? null : target.closest('.post-card');
+      const id = quote ? quote.dataset.quoteId : card ? card.dataset.postId : '';
+      if (!id) return;
+      const url = '/post.php?id=' + encodeURIComponent(id);
+      if (window.location.pathname + window.location.search === url) return;
+      window.location.href = url;
     });
 
     setupNotifications();

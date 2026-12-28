@@ -27,7 +27,7 @@ import {
   unlinkSub,
 } from './freebuff.js';
 import { assets } from './layout.js';
-import { fetchPostPage, fetchPostForQuote, deletePostTree } from './feed.js';
+import { fetchPostPage, fetchPostForQuote, fetchPostById, fetchPostComments, deletePostTree } from './feed.js';
 import { saveUpload, serveUpload } from './uploads.js';
 import { handleApi } from './api.js';
 import { removeCommentNotification } from './notifications.js';
@@ -35,6 +35,8 @@ import { landingPage } from './pages/landing.js';
 import { aboutPage } from './pages/about.js';
 import { homePage } from './pages/home.js';
 import { profilePage, notFoundPage } from './pages/profile.js';
+import { postPage, postNotFoundPage } from './pages/post.js';
+import { terminatedPage } from './pages/terminated.js';
 import { loginPage, registerPage } from './pages/auth-pages.js';
 import { settingsPage, adminPage } from './pages/settings-admin.js';
 import { linkPage } from './pages/link-page.js';
@@ -66,14 +68,10 @@ function withCookie(session, response) {
 
 async function currentUserRow(env, id) {
   return env.DB.prepare(
-    'SELECT id, username, email, display_name, bio, avatar_path, role, status, theme, created_at FROM users WHERE id = ?'
+    'SELECT id, username, email, display_name, bio, avatar_path, banner_path, role, status, status_reason, theme, created_at FROM users WHERE id = ?'
   )
     .bind(id)
     .first();
-}
-
-function accountBlockedMessage(status) {
-  return status === 'terminated' ? 'This account is terminated.' : 'This account is suspended.';
 }
 
 function servedAsset(pathname) {
@@ -94,6 +92,11 @@ async function handlePage(request, env, url, session) {
   const token = await csrfToken(env, url, session);
   // Freebuff sign in is available only when the deployment sets its config.
   const freebuffOn = Boolean(freebuffAuth(env, request));
+
+  // A terminated account sees only its terminated screen and the log out link.
+  if (session.terminatedUser && !['/terminated', '/terminated.php', '/logout.php'].includes(path)) {
+    return redirect('/terminated');
+  }
 
   if (path === '/auth/link.php') {
     const auth = freebuffAuth(env, request);
@@ -142,8 +145,14 @@ async function handlePage(request, env, url, session) {
     if (linkedId) {
       const linkedUser = await currentUserRow(env, linkedId);
       if (linkedUser) {
+        if (linkedUser.status === 'terminated') {
+          if (!session.terminatedUser || Number(session.terminatedUser.id) !== Number(linkedId)) {
+            await startSession(env, url, session, Number(linkedId));
+          }
+          return redirect('/terminated');
+        }
         if (linkedUser.status && linkedUser.status !== 'active') {
-          return new Response(accountBlockedMessage(linkedUser.status), {
+          return new Response('This account is suspended.', {
             status: 403,
             headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
           });
@@ -173,8 +182,11 @@ async function handlePage(request, env, url, session) {
             .first();
           if (!row || !(await verifyPassword(password, row.password_hash))) {
             error = 'That email and password do not match an account.';
+          } else if (row.status === 'terminated') {
+            await startSession(env, url, session, Number(row.id));
+            return redirect('/terminated');
           } else if (row.status && row.status !== 'active') {
-            error = accountBlockedMessage(row.status);
+            error = 'This account is suspended.';
           } else if (await subForUser(env, row.id)) {
             error = 'That account is already linked to another Freebuff account.';
           } else {
@@ -331,11 +343,121 @@ async function handlePage(request, env, url, session) {
     });
   }
 
+  if (path === '/terminated' || path === '/terminated.php') {
+    const blocked = session.terminatedUser;
+    // A restored account has a normal session now, so open the feed instead.
+    if (!blocked) return redirect(session.user ? '/home' : '/login.php');
+    const account = await env.DB.prepare(
+      'SELECT id, username, display_name, status, status_reason FROM users WHERE id = ?'
+    )
+      .bind(blocked.id)
+      .first();
+    if (!account) {
+      await destroySession(env, session);
+      return redirect('/login.php');
+    }
+    if (account.status === 'active') return redirect('/home');
+    if (account.status !== 'terminated') {
+      await destroySession(env, session);
+      return redirect('/login.php');
+    }
+    let message = '';
+    let error = '';
+    let httpStatus = 200;
+    if (isPost) {
+      const form = await request.formData();
+      const appealText = String(form.get('appeal') || '').trim();
+      if (!csrfValid(request, session, form)) {
+        error = 'Your session expired. Reload the page and try again.';
+        httpStatus = 419;
+      } else if (appealText === '') {
+        error = 'Write your appeal before you send it.';
+        httpStatus = 400;
+      } else if (appealText.length > 1000) {
+        error = 'Keep your appeal under 1000 characters.';
+        httpStatus = 400;
+      } else {
+        const last = await env.DB.prepare(
+          'SELECT id, status, resolved_at FROM appeals WHERE user_id = ? ORDER BY id DESC LIMIT 1'
+        )
+          .bind(account.id)
+          .first();
+        if (last && last.status === 'open') {
+          error = 'You already have an open appeal. Wait for an admin to review it.';
+          httpStatus = 400;
+        } else if (
+          last &&
+          last.status === 'denied' &&
+          last.resolved_at &&
+          Date.now() - Date.parse(last.resolved_at) < 24 * 3600 * 1000
+        ) {
+          error = 'You can send a new appeal 24 hours after the last decision.';
+          httpStatus = 400;
+        } else {
+          await env.DB.prepare('INSERT INTO appeals (user_id, message, status, created_at) VALUES (?, ?, ?, ?)')
+            .bind(account.id, appealText, 'open', nowIso())
+            .run();
+          message = 'Your appeal was sent. An admin will review it.';
+        }
+      }
+    }
+    const { results } = await env.DB.prepare(
+      'SELECT id, message, status, created_at, resolved_at FROM appeals WHERE user_id = ? ORDER BY id DESC LIMIT 5'
+    )
+      .bind(account.id)
+      .all();
+    const appeals = results || [];
+    const openAppeal = appeals.find((row) => row.status === 'open') || null;
+    const lastAppeal = appeals[0] || null;
+    const coolingDown = Boolean(
+      lastAppeal &&
+        lastAppeal.status === 'denied' &&
+        lastAppeal.resolved_at &&
+        Date.now() - Date.parse(lastAppeal.resolved_at) < 24 * 3600 * 1000
+    );
+    return new Response(
+      terminatedPage(account, token, {
+        message,
+        error,
+        lastAppeal,
+        openAppeal,
+        canAppeal: !openAppeal && !coolingDown,
+      }),
+      {
+        status: httpStatus,
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      }
+    );
+  }
+
+  if (path === '/post.php' || path === '/post') {
+    const rawId = String(url.searchParams.get('id') || '').trim();
+    const postId = /^\d+$/.test(rawId) ? Number(rawId) : 0;
+    const viewerId = session.user ? Number(session.user.id) : null;
+    const post = postId > 0 ? await fetchPostById(env, postId, viewerId) : null;
+    if (!post) {
+      return new Response(postNotFoundPage(session.user, token), {
+        status: 404,
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
+    const comments = await fetchPostComments(env, post.id, session.user);
+    let trends = [];
+    try {
+      trends = await getTrends(env, { limit: 10 });
+    } catch (err) {
+      console.error('trends failed', err);
+    }
+    return new Response(postPage(session.user, token, post, comments, trends), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+
   if (path === '/profile.php') {
     const username = String(url.searchParams.get('u') || '').trim();
     if (username === '') return redirect('/');
     const profile = await env.DB.prepare(
-      'SELECT id, username, email, display_name, bio, avatar_path, role, status, theme, created_at FROM users WHERE username = ?'
+      'SELECT id, username, email, display_name, bio, avatar_path, banner_path, role, status, theme, created_at FROM users WHERE username = ?'
     )
       .bind(username)
       .first();
@@ -405,8 +527,14 @@ async function handlePage(request, env, url, session) {
           headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
         });
       }
+      if (row.status === 'terminated') {
+        // The terminated screen needs a session to show the reason and take an appeal.
+        await clearLoginFailures(env, Number(row.id));
+        await startSession(env, url, session, Number(row.id));
+        return redirect('/terminated');
+      }
       if (row.status && row.status !== 'active') {
-        return new Response(loginPage(session.user, token, { error: accountBlockedMessage(row.status), email, freebuff: freebuffOn }), {
+        return new Response(loginPage(session.user, token, { error: 'This account is suspended.', email, freebuff: freebuffOn }), {
           status: 403,
           headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
         });
@@ -540,6 +668,7 @@ async function handlePage(request, env, url, session) {
         let theme = String(form.get('theme') || 'system');
         if (!['light', 'dark', 'system'].includes(theme)) theme = 'system';
         let avatarPath = session.user.avatar_path || '';
+        let bannerPath = session.user.banner_path || '';
         const file = form.get('avatar');
         if (file instanceof File && file.size > 0) {
           try {
@@ -548,11 +677,30 @@ async function handlePage(request, env, url, session) {
             error = err.message;
           }
         }
+        const bannerFile = form.get('banner');
+        const removeBanner = String(form.get('remove_banner') || '') === '1';
+        if (!error && bannerFile instanceof File && bannerFile.size > 0) {
+          try {
+            bannerPath = await saveUpload(env, bannerFile, 'banners');
+          } catch (err) {
+            error = err.message;
+          }
+        } else if (removeBanner) {
+          bannerPath = '';
+        }
         if (!error) {
           await env.DB.prepare(
-            'UPDATE users SET display_name = ?, bio = ?, avatar_path = ?, theme = ?, updated_at = ? WHERE id = ?'
+            'UPDATE users SET display_name = ?, bio = ?, avatar_path = ?, banner_path = ?, theme = ?, updated_at = ? WHERE id = ?'
           )
-            .bind(displayName !== '' ? displayName : session.user.username, bio, avatarPath, theme, nowIso(), session.user.id)
+            .bind(
+              displayName !== '' ? displayName : session.user.username,
+              bio,
+              avatarPath,
+              bannerPath,
+              theme,
+              nowIso(),
+              session.user.id
+            )
             .run();
           session.user = await currentUserRow(env, session.user.id);
           message = 'Profile updated.';
@@ -729,8 +877,40 @@ async function handlePage(request, env, url, session) {
               .run();
             message = 'User restored.';
           }
+        } else if (action === 'accept_appeal' || action === 'deny_appeal') {
+          const appealId = Number(form.get('appeal_id') || 0);
+          const appeal = await env.DB.prepare(
+            `SELECT a.id, a.user_id, a.status, u.status AS user_status
+             FROM appeals a JOIN users u ON u.id = a.user_id WHERE a.id = ?`
+          )
+            .bind(appealId)
+            .first();
+          if (!appeal || appeal.status !== 'open') {
+            error = 'Appeal not found.';
+          } else if (action === 'accept_appeal' && appeal.user_status !== 'terminated') {
+            error = 'That account is not terminated.';
+          } else {
+            const now = nowIso();
+            const accepted = action === 'accept_appeal';
+            await env.DB.prepare(
+              "UPDATE appeals SET status = ?, resolved_by = ?, resolved_at = ? WHERE id = ? AND status = 'open'"
+            )
+              .bind(accepted ? 'accepted' : 'denied', session.user.id, now, appealId)
+              .run();
+            if (accepted) {
+              await env.DB.prepare(
+                "UPDATE users SET status = 'active', status_reason = '', updated_at = ? WHERE id = ?"
+              )
+                .bind(now, appeal.user_id)
+                .run();
+              message = 'Appeal accepted. Account restored.';
+            } else {
+              message = 'Appeal denied.';
+            }
+          }
         } else if (action === 'terminate_user') {
           const targetId = Number(form.get('user_id') || 0);
+          const reason = String(form.get('reason') || '').trim().slice(0, 300);
           if (targetId === Number(session.user.id)) {
             error = 'You cannot terminate your own account.';
           } else {
@@ -739,6 +919,8 @@ async function handlePage(request, env, url, session) {
               error = 'User not found.';
             } else if (target.status === 'terminated') {
               error = 'This account is already terminated.';
+            } else if (reason === '') {
+              error = 'Enter a reason for the termination.';
             } else {
               const now = nowIso();
               // Close reports on the content that is about to go.
@@ -781,8 +963,8 @@ async function handlePage(request, env, url, session) {
               await env.DB.prepare('DELETE FROM api_tokens WHERE user_id = ?').bind(targetId).run();
               await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId).run();
               await env.DB.prepare('DELETE FROM freebuff_links WHERE user_id = ?').bind(targetId).run();
-              await env.DB.prepare("UPDATE users SET status = 'terminated', updated_at = ? WHERE id = ?")
-                .bind(now, targetId)
+              await env.DB.prepare("UPDATE users SET status = 'terminated', status_reason = ?, updated_at = ? WHERE id = ?")
+                .bind(reason, now, targetId)
                 .run();
               message = 'User terminated.';
             }
@@ -791,11 +973,18 @@ async function handlePage(request, env, url, session) {
       }
     }
     let users = { results: [] };
+    let appeals = { results: [] };
     let recentPosts = { results: [] };
     let cards = [];
     if (isAdminUser) {
       users = await env.DB.prepare(
-        'SELECT id, username, display_name, email, role, status, created_at FROM users ORDER BY created_at ASC'
+        'SELECT id, username, display_name, email, role, status, status_reason, created_at FROM users ORDER BY created_at ASC'
+      ).all();
+      appeals = await env.DB.prepare(
+        `SELECT a.id, a.message, a.created_at, a.user_id, u.username, u.status_reason
+         FROM appeals a JOIN users u ON u.id = a.user_id
+         WHERE a.status = 'open'
+         ORDER BY a.created_at DESC, a.id DESC LIMIT 50`
       ).all();
       recentPosts = await env.DB.prepare(
         `SELECT p.id, p.content, p.created_at, u.username
@@ -829,6 +1018,7 @@ async function handlePage(request, env, url, session) {
       adminPage(session.user, token, {
         isAdmin: isAdminUser,
         users: users.results || [],
+        appeals: appeals.results || [],
         reports: reports.results || [],
         recentPosts: recentPosts.results || [],
         cards,

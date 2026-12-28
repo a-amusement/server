@@ -143,6 +143,7 @@ export function apiDocsPage(user, csrf, origin) {
       "display_name": "Alice",
       "bio": "",
       "avatar_url": "/assets/img/default-avatar.svg",
+      "banner_url": null,
       "role": "user",
       "created_at": "2026-12-13T11:58:51.293Z",
       "profile_url": "${base}/profile.php?u=alice"

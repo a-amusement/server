@@ -444,6 +444,7 @@ html[data-scheme="dark"] .theme-icon-dark {
   padding: 0.75rem 1rem 0.25rem;
   border-bottom: 1px solid var(--border);
   transition: background 0.15s ease;
+  cursor: pointer;
 }
 
 .post-card:hover {
@@ -469,7 +470,22 @@ html[data-scheme="dark"] .theme-icon-dark {
   color: var(--text);
 }
 
-.post-author:hover strong {
+.post-author a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.post-author-name:hover,
+.post-author a:hover strong {
+  text-decoration: underline;
+}
+
+.post-time-link {
+  color: inherit;
+}
+
+.post-time-link:hover {
+  color: inherit;
   text-decoration: underline;
 }
 
@@ -781,6 +797,107 @@ html[data-scheme="dark"] .theme-icon-dark {
   max-width: 100%;
 }
 
+.banner-preview {
+  width: 100%;
+  max-height: 140px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
+
+.form-grid .banner-remove {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 500;
+}
+
+.banner-remove input {
+  width: auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* Terminated account screen */
+.terminated-card {
+  width: min(500px, 100%);
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+}
+
+.terminated-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 1rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+
+.terminated-kicker {
+  margin: 0 0 0.35rem;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--danger);
+}
+
+.terminated-card h1 {
+  margin-bottom: 0.6rem;
+}
+
+.terminated-reason {
+  margin: 1.25rem 0;
+  padding: 0.85rem 1rem;
+  border-left: 3px solid var(--danger);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+
+.terminated-label {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--danger);
+}
+
+.terminated-reason p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.terminated-appeal {
+  margin-top: 1.25rem;
+}
+
+.terminated-appeal h2 {
+  margin-top: 0;
+}
+
+.terminated-appeal blockquote {
+  margin: 0.6rem 0;
+  padding: 0.6rem 0.85rem;
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.terminated-appeal .form-grid {
+  margin-top: 0.75rem;
+}
+
+.terminated-footer {
+  margin-top: 1.25rem;
+}
+
 .alert {
   border-radius: var(--radius-sm);
   padding: 0.75rem 1rem;
@@ -829,11 +946,19 @@ html[data-scheme="dark"] .theme-icon-dark {
 .profile-banner {
   height: 120px;
   margin: 0 -1rem;
+  overflow: hidden;
   background: linear-gradient(
     120deg,
     color-mix(in srgb, var(--accent) 38%, var(--bg)),
     color-mix(in srgb, var(--accent) 10%, var(--bg))
   );
+}
+
+.profile-banner img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .profile-top {
@@ -1860,6 +1985,34 @@ html[data-scheme="dark"] .theme-icon-dark {
   background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 
+.admin-terminate summary {
+  list-style: none;
+}
+
+.admin-terminate summary::-webkit-details-marker {
+  display: none;
+}
+
+.admin-terminate-form {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  min-width: 220px;
+  max-width: 320px;
+}
+
+.admin-terminate-form label {
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.admin-terminate-form textarea {
+  width: 100%;
+}
+
 .admin-report-row {
   display: flex;
   justify-content: space-between;
@@ -2114,6 +2267,7 @@ a.action-btn {
 
 .quote-card {
   margin: 0 0 0.75rem 3.25rem;
+  cursor: pointer;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   padding: 0.65rem 0.8rem;

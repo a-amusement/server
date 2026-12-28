@@ -484,23 +484,130 @@ async function main() {
 
   await login('alice@example.com');
   const beforeTerminate = await req('/admin.php');
-  const terminated = await req('/admin.php', {
+  const noReasonTerminate = await req('/admin.php', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ action: 'terminate_user', user_id: String(erinId), _csrf: csrf(beforeTerminate.text) }).toString(),
+  });
+  check(
+    'terminate needs a reason',
+    noReasonTerminate.status === 200 && noReasonTerminate.text.includes('Enter a reason for the termination.') && !noReasonTerminate.text.includes('User terminated.'),
+    noReasonTerminate.text.slice(0, 160)
+  );
+  const terminated = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'terminate_user', user_id: String(erinId), reason: 'Repeated spam and abuse.', _csrf: csrf(noReasonTerminate.text) }).toString(),
   });
   check('admin can terminate a user', terminated.status === 200 && terminated.text.includes('User terminated.'), terminated.text.slice(0, 160));
   const erinRow = userRow(terminated.text, erin);
   check('terminated user has a status badge', erinRow.includes('status-badge terminated'), erinRow.slice(0, 200));
   check('terminated user has no moderation buttons', !erinRow.includes('value="suspend_user"') && !erinRow.includes('value="terminate_user"'), erinRow.slice(0, 200));
+  check('terminated user keeps the reason', (sqlOne(`SELECT status_reason FROM users WHERE id = ${erinId}`) || {}).status_reason === 'Repeated spam and abuse.');
   const feedAfterTerminate = await req('/api/feed.php');
   check('terminated user posts are deleted', !feedAfterTerminate.text.includes('erin secret post') && !feedAfterTerminate.text.includes(`data-post-id="${erinPostId}"`));
   const commentsAfterTerminate = JSON.parse((await req(`/api/comments.php?post_id=${erinPostId}`)).text).comments || [];
   check('terminated user comments are deleted', commentsAfterTerminate.length === 0, JSON.stringify(commentsAfterTerminate).slice(0, 160));
   const terminatedProfile = await req('/profile.php?u=' + erin);
   check('terminated profile is 404', terminatedProfile.status === 404, String(terminatedProfile.status));
+
+  // The terminated user signs in and gets the terminated screen, not the feed.
   const erinBlocked = await login(erin + '@example.com');
-  check('terminated user cannot log in', erinBlocked.status === 403 && erinBlocked.text.includes('This account is terminated.'), `${erinBlocked.status} ${erinBlocked.text.slice(0, 160)}`);
+  check('terminated user goes to the terminated screen', erinBlocked.status === 302 && erinBlocked.location === '/terminated', `${erinBlocked.status} ${erinBlocked.location}`);
+  const erinCookie = `aa_sid=${jar.get('aa_sid') || ''}`;
+  const erinTerminatedPage = await req('/terminated');
+  check('terminated screen shows the caption', erinTerminatedPage.status === 200 && erinTerminatedPage.text.includes('This account terminates here'), `${erinTerminatedPage.status} ${erinTerminatedPage.text.slice(0, 160)}`);
+  check('terminated screen shows the reason', erinTerminatedPage.text.includes('Repeated spam and abuse.') && erinTerminatedPage.text.includes('name="appeal"'), erinTerminatedPage.text.slice(0, 200));
+  const erinHomeBlocked = await req('/home');
+  check('terminated session cannot open the feed', erinHomeBlocked.status === 302 && erinHomeBlocked.location === '/terminated', `${erinHomeBlocked.status} ${erinHomeBlocked.location}`);
+
+  const emptyAppeal = await req('/terminated.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ appeal: '   ', _csrf: csrf(erinTerminatedPage.text) }).toString(),
+  });
+  check('an empty appeal is rejected', emptyAppeal.status === 400 && emptyAppeal.text.includes('Write your appeal before you send it.'), `${emptyAppeal.status} ${emptyAppeal.text.slice(0, 160)}`);
+  const sentAppeal = await req('/terminated.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ appeal: 'I am sorry for the spam. It will not happen again.', _csrf: csrf(erinTerminatedPage.text) }).toString(),
+  });
+  check('terminated user can send an appeal', sentAppeal.status === 200 && sentAppeal.text.includes('Your appeal was sent.') && sentAppeal.text.includes('Your appeal is under review'), `${sentAppeal.status} ${sentAppeal.text.slice(0, 200)}`);
+  const appealAgain = await req('/terminated.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ appeal: 'A second appeal while the first is open.', _csrf: csrf(sentAppeal.text) }).toString(),
+  });
+  check('a second open appeal is blocked', appealAgain.status === 400 && appealAgain.text.includes('You already have an open appeal.'), `${appealAgain.status} ${appealAgain.text.slice(0, 160)}`);
+
+  await login('alice@example.com');
+  const beforeAppeal = await req('/admin.php');
+  const appealRow =
+    beforeAppeal.text
+      .split('<div class="admin-report-row admin-appeal-row"')
+      .find((row) => row.includes('data-appeal-id="') && row.includes(`<strong>@${erin}</strong>`)) || '';
+  const erinAppealId = (appealRow.match(/data-appeal-id="(\d+)"/) || [])[1] || '';
+  check(
+    'admin page lists the appeal',
+    beforeAppeal.status === 200 && Boolean(erinAppealId) && appealRow.includes('I am sorry for the spam. It will not happen again.') && appealRow.includes('Terminated for: Repeated spam and abuse.'),
+    appealRow.slice(0, 240)
+  );
+  const denied = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'deny_appeal', appeal_id: erinAppealId, _csrf: csrf(beforeAppeal.text) }).toString(),
+  });
+  check('admin can deny an appeal', denied.status === 200 && denied.text.includes('Appeal denied.') && !denied.text.includes(`data-appeal-id="${erinAppealId}"`), denied.text.slice(0, 160));
+  const erinDeniedPage = await reqWith(erinCookie, '/terminated');
+  check('terminated screen shows a denied appeal', erinDeniedPage.status === 200 && erinDeniedPage.text.includes('Your appeal was denied') && !erinDeniedPage.text.includes('name="appeal"'), erinDeniedPage.text.slice(0, 200));
+  const appealCooldown = await reqWith(erinCookie, '/terminated.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ appeal: 'Please look again.', _csrf: csrf(erinDeniedPage.text) }).toString(),
+  });
+  check('a new appeal waits 24 hours after a denial', appealCooldown.status === 400 && appealCooldown.text.includes('24 hours'), `${appealCooldown.status} ${appealCooldown.text.slice(0, 160)}`);
+
+  // A second terminated user appeals, and an admin accepts it.
+  const frank = 'frank' + RUN;
+  const frankId = await ensureAccount(frank, frank + '@example.com');
+  await login('alice@example.com');
+  const beforeFrank = await req('/admin.php');
+  const frankTerm = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'terminate_user', user_id: String(frankId), reason: 'Wrongful report.', _csrf: csrf(beforeFrank.text) }).toString(),
+  });
+  check('admin can terminate a second user', frankTerm.status === 200 && frankTerm.text.includes('User terminated.'), frankTerm.text.slice(0, 160));
+  const frankBlocked = await login(frank + '@example.com');
+  check('second terminated user goes to the terminated screen', frankBlocked.status === 302 && frankBlocked.location === '/terminated', `${frankBlocked.status} ${frankBlocked.location}`);
+  const frankCookie = `aa_sid=${jar.get('aa_sid') || ''}`;
+  const frankPage = await req('/terminated');
+  const frankSent = await req('/terminated.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ appeal: 'This was a mistake. Please restore me.', _csrf: csrf(frankPage.text) }).toString(),
+  });
+  check('second terminated user can appeal', frankSent.status === 200 && frankSent.text.includes('Your appeal is under review'), `${frankSent.status} ${frankSent.text.slice(0, 160)}`);
+  await login('alice@example.com');
+  const beforeAccept = await req('/admin.php');
+  const frankAppealRow =
+    beforeAccept.text
+      .split('<div class="admin-report-row admin-appeal-row"')
+      .find((row) => row.includes('data-appeal-id="') && row.includes(`<strong>@${frank}</strong>`)) || '';
+  const frankAppealId = (frankAppealRow.match(/data-appeal-id="(\d+)"/) || [])[1] || '';
+  const accepted = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'accept_appeal', appeal_id: frankAppealId, _csrf: csrf(beforeAccept.text) }).toString(),
+  });
+  check('admin can accept an appeal', accepted.status === 200 && accepted.text.includes('Appeal accepted. Account restored.') && userRow(accepted.text, frank).includes('value="suspend_user"'), accepted.text.slice(0, 160));
+  const frankRestored = sqlOne(`SELECT status, status_reason FROM users WHERE id = ${frankId}`) || {};
+  check('an accepted appeal restores the account', frankRestored.status === 'active' && frankRestored.status_reason === '', JSON.stringify(frankRestored));
+  const frankBackHome = await reqWith(frankCookie, '/terminated');
+  check('restored user leaves the terminated screen', frankBackHome.status === 302 && frankBackHome.location === '/home', `${frankBackHome.status} ${frankBackHome.location}`);
+  const frankLoginAgain = await login(frank + '@example.com');
+  check('restored user from an appeal can log in', frankLoginAgain.status === 302 && frankLoginAgain.location === '/home', `${frankLoginAgain.status} ${frankLoginAgain.location}`);
+
   const restoreTerminatedPage = await login('alice@example.com');
   check('admin can log in before the restore check', restoreTerminatedPage.status === 302, String(restoreTerminatedPage.status));
   const restoreTerminated = await req('/admin.php', {

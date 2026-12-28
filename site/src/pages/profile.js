@@ -1,13 +1,14 @@
 // Profile page, copied from profile.php.
 
 import { pageStart, pageEnd, appHeader } from '../layout.js';
-import { e, nl2br, avatarHtml } from '../util.js';
+import { e, nl2br, avatarHtml, bannerUrl } from '../util.js';
 import { renderPostCard } from '../feed.js';
 import { renderTrendsCard } from '../trends.js';
 
 export function profilePage(viewer, csrf, profile, page, trends = []) {
   const name = profile.display_name || profile.username;
   const isOwn = viewer && Number(viewer.id) === Number(profile.id);
+  const banner = bannerUrl(profile);
   const cards = page.posts.map((post) => renderPostCard(post, viewer)).join('\n');
   const loadMore = page.hasMore
     ? `<div class="load-more-wrap">
@@ -23,7 +24,11 @@ export function profilePage(viewer, csrf, profile, page, trends = []) {
     <aside class="sidebar sidebar-left"></aside>
     <section class="feed-column">
         <div class="profile-card profile-header-card">
-            <div class="profile-banner" aria-hidden="true"></div>
+            ${
+              banner
+                ? `<div class="profile-banner has-banner"><img src="${e(banner)}" alt="" onerror="this.parentNode.classList.remove('has-banner'); this.remove();"></div>`
+                : '<div class="profile-banner" aria-hidden="true"></div>'
+            }
             <div class="profile-top">
                 <div class="profile-avatar">${avatarHtml(profile)}</div>
                 ${isOwn ? '<a href="/settings.php" class="btn btn-ghost btn-sm">Edit profile</a>' : ''}

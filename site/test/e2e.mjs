@@ -116,6 +116,9 @@ async function main() {
   const homeGuest = await req('/home');
   check('guest feed redirects to login', homeGuest.status === 302 && homeGuest.location === '/login.php', `${homeGuest.status} ${homeGuest.location}`);
 
+  const terminatedGuest = await req('/terminated');
+  check('guest terminated page redirects to login', terminatedGuest.status === 302 && terminatedGuest.location === '/login.php', `${terminatedGuest.status} ${terminatedGuest.location}`);
+
   const profileGuest = await req('/profile.php?u=nobody');
   check('unknown profile is 404', profileGuest.status === 404, String(profileGuest.status));
 
@@ -148,6 +151,7 @@ async function main() {
 
   const feedAfter = await req('/home');
   check('feed shows new post text', feedAfter.text.includes('Hello from the Worker'));
+  check('feed post links to its page', feedAfter.text.includes(`href="/post.php?id=${p1json.post_id}"`), feedAfter.text.slice(0, 200));
   const imageMatch = feedAfter.text.match(/\/uploads\/posts\/[0-9a-f]+\.png/);
   check('feed shows uploaded image path', Boolean(imageMatch), feedAfter.text.slice(0, 80));
   if (imageMatch) {
@@ -179,6 +183,21 @@ async function main() {
   const listJson = JSON.parse(list.text);
   check('comment list works', list.status === 200 && listJson.comments.length === 1 && listJson.comments[0].content === 'First comment');
 
+  const postPage = await req(`/post.php?id=${p1json.post_id}`);
+  check('post page is 200', postPage.status === 200, String(postPage.status));
+  check(
+    'post page shows the post and its comments',
+    postPage.text.includes('Hello from the Worker') &&
+      postPage.text.includes(`class="post-card" data-post-id="${p1json.post_id}" id="post-${p1json.post_id}"`) &&
+      postPage.text.includes('First comment') &&
+      postPage.text.includes(`class="comment-form" data-post-id="${p1json.post_id}"`),
+    postPage.text.slice(0, 200)
+  );
+  const missingPostPage = await req('/post.php?id=99999999');
+  check('missing post page is 404', missingPostPage.status === 404 && missingPostPage.text.includes('Post not found'), String(missingPostPage.status));
+  const badPostPage = await req('/post.php?id=abc');
+  check('bad post id is 404', badPostPage.status === 404, String(badPostPage.status));
+
   const longComment = await req('/api/comments.php', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': aliceToken }, body: JSON.stringify({ post_id: p1json.post_id, content: 'x'.repeat(501) }) });
   check('too long comment is rejected', longComment.status === 400, String(longComment.status));
 
@@ -197,6 +216,7 @@ async function main() {
   settingsForm.set('theme', 'light');
   settingsForm.set('_csrf', settingsToken);
   settingsForm.set('avatar', new File([pngBytes], 'avatar.png', { type: 'image/png' }));
+  settingsForm.set('banner', new File([pngBytes], 'banner.png', { type: 'image/png' }));
   const saved = await req('/settings.php', { method: 'POST', body: settingsForm });
   check('settings save with avatar', saved.status === 200 && saved.text.includes('Profile updated.'), saved.text.slice(0, 200));
 
@@ -204,6 +224,43 @@ async function main() {
   check('profile page is 200', profile.status === 200, String(profile.status));
   check('profile shows display name and bio', profile.text.includes('Alice A') && profile.text.includes('Line one'));
   check('avatar is stored and shown', /\/uploads\/avatars\/[0-9a-f]+\.png/.test(profile.text));
+  const bannerMatch = profile.text.match(/\/uploads\/banners\/[0-9a-f]+\.png/);
+  check(
+    'banner is stored and shown on the profile',
+    Boolean(bannerMatch) && profile.text.includes('class="profile-banner has-banner"'),
+    profile.text.slice(0, 200)
+  );
+  if (bannerMatch) {
+    const bannerImg = await req(bannerMatch[0]);
+    check('banner image is served from R2', bannerImg.status === 200 && bannerImg.type.startsWith('image/png'), `${bannerImg.status} ${bannerImg.type}`);
+  }
+
+  const settingsWithBanner = await req('/settings.php');
+  check(
+    'settings shows a remove banner option',
+    settingsWithBanner.text.includes('name="remove_banner"') && settingsWithBanner.text.includes('Remove banner'),
+    settingsWithBanner.text.slice(0, 200)
+  );
+  const removeForm = new FormData();
+  removeForm.set('display_name', 'Alice A');
+  removeForm.set('bio', 'Line one\nLine two');
+  removeForm.set('theme', 'light');
+  removeForm.set('remove_banner', '1');
+  removeForm.set('_csrf', csrf(settingsWithBanner.text));
+  const removed = await req('/settings.php', { method: 'POST', body: removeForm });
+  check(
+    'banner can be removed in settings',
+    removed.status === 200 && removed.text.includes('Profile updated.') && !removed.text.includes('name="remove_banner"'),
+    removed.text.slice(0, 200)
+  );
+  const profileNoBanner = await req('/profile.php?u=' + ALICE);
+  check(
+    'profile shows the default banner after removal',
+    !profileNoBanner.text.includes('profile-banner has-banner') &&
+      !profileNoBanner.text.includes('/uploads/banners/') &&
+      profileNoBanner.text.includes('class="profile-banner"'),
+    profileNoBanner.text.slice(0, 200)
+  );
 
   const bob = await register(BOB, BOB + '@example.com');
   check('register bob works', bob.res.status === 302);
@@ -256,6 +313,12 @@ async function main() {
   const guestFeed = await req('/api/feed.php');
   check('guest can read the feed api', guestFeed.status === 200 && JSON.parse(guestFeed.text).ok === true);
   check('guest feed has no delete buttons', !JSON.parse(guestFeed.text).html.includes('delete-post'));
+  const guestPostPage = await req(`/post.php?id=${p1json.post_id}`);
+  check(
+    'guest can open a post page',
+    guestPostPage.status === 200 && guestPostPage.text.includes('Hello from the Worker') && !guestPostPage.text.includes('delete-post'),
+    `${guestPostPage.status}`
+  );
 
   const guestPost = await req('/api/posts.php', { method: 'POST', body: new FormData() });
   check('guest cannot post', guestPost.status === 401, String(guestPost.status));

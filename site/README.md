@@ -38,8 +38,8 @@ to skip the import.
 
 ## Tests
 
-    node test/e2e.mjs      # pages, posts, uploads, likes, comments, theme, settings, paging
-    node test/admin.mjs    # admin roles, moderation and the signup switch (local database only)
+    node test/e2e.mjs      # pages, posts, post pages, uploads, likes, comments, theme, settings, banners, paging
+    node test/admin.mjs    # admin roles, moderation, appeals and the signup switch (local database only)
 
 `e2e.mjs` works against any copy of the app:
 
@@ -91,6 +91,28 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
   post attached (`/home?quote={id}`). Empty posts are allowed only when they quote a post.
 - When a post is deleted, its reposts go too, open reports close, and quote posts stay up with the
   quote link cleared. Terminating an account does the same for its posts.
+
+## Post pages and profile banners
+
+- A click on a post card opens `/post.php?id={id}`. The page shows the post, its comments and a reply form.
+  A repost opens the original post. A missing or deleted post answers `404`. A click on a quoted post
+  opens the quoted post. The public API already uses this URL for post links.
+- A profile can have a banner image. Upload it in Settings. The image goes to R2 under `uploads/banners/`,
+  and the `users` table keeps its path in `banner_path`. The profile page shows it at the top when set.
+- To go back to the default banner, tick "Remove banner (use the default)" in Settings and save.
+  The API then returns `banner_url: null`.
+
+## Terminated accounts and appeals
+
+- An admin terminates an account with a reason. The reason is stored in `users.status_reason`.
+  When the user logs in again, the site opens `/terminated` (also `/terminated.php`). It shows the
+  caption "This account terminates here", the reason and an appeal form. That session only opens
+  this screen: every other page sends the user back to `/terminated`, and `/logout.php` signs out.
+- Appeals live in the `appeals` table with `message`, `status` (`open`, `accepted` or `denied`),
+  `resolved_by` and `resolved_at`. A user can have one open appeal. After a denial, a new appeal
+  is possible 24 hours later.
+- Admins see open appeals in `/admin.php`. Accept restores the account to `active` and clears the
+  reason. Deny closes the appeal and keeps the account terminated.
 
 ## Trends and landing cards
 
