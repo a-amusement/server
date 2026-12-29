@@ -7,18 +7,19 @@ import { nowIso } from './util.js';
 const MAX_LIMIT = 50;
 
 /**
- * Makes one notification for every active user except the author.
+ * Makes one notification for every active follower of the author.
  * A failed notification must never stop a post.
  */
 export async function notifyNewPost(env, actorId, postId) {
   try {
     await env.DB.prepare(
       `INSERT INTO notifications (user_id, actor_id, post_id, kind, created_at)
-       SELECT u.id, ?, ?, 'new_post', ?
-       FROM users u
-       WHERE u.id <> ? AND u.status = 'active'`
+       SELECT f.follower_id, ?, ?, 'new_post', ?
+       FROM follows f
+       JOIN users u ON u.id = f.follower_id
+       WHERE f.following_id = ? AND u.status = 'active' AND f.follower_id <> ?`
     )
-      .bind(Number(actorId), Number(postId), nowIso(), Number(actorId))
+      .bind(Number(actorId), Number(postId), nowIso(), Number(actorId), Number(actorId))
       .run();
   } catch (err) {
     console.error('notification insert failed', err && err.message ? err.message : err);
@@ -106,7 +107,7 @@ export async function listNotifications(env, userId, { after = 0, limit = 20 } =
   const params = [Number(userId)];
   let sql = `
     SELECT n.id, n.post_id, n.comment_id, n.kind, n.read_at, n.created_at,
-           a.username, a.display_name, a.avatar_path, a.verified,
+           a.username, a.display_name, a.avatar_path, a.verified, a.role,
            p.content, p.image_path, p.created_at AS post_created_at,
            c.content AS comment_content
     FROM notifications n

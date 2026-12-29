@@ -155,6 +155,37 @@ async function main() {
   const roleForms = admin.text.match(/name="user_id" value="(\d+)"/g) || [];
   check('admin page has role forms', roleForms.length >= 2, String(roleForms.length));
 
+  // --- Staff badge for admins ---
+  const aliceRowStaff = userRow(admin.text, 'alice');
+  check(
+    'admin row shows the purple staff badge without the verified flag',
+    aliceRowStaff.includes('verified-badge verified-badge-staff') &&
+      aliceRowStaff.includes('fill="#8b5cf6"') &&
+      aliceRowStaff.includes('aria-label="Verified staff account"'),
+    aliceRowStaff.slice(0, 300)
+  );
+  const staffProfile = await req('/profile.php?u=alice');
+  check(
+    'admin profile shows the purple staff badge automatically',
+    staffProfile.status === 200 && staffProfile.text.includes('aria-label="Verified staff account"') && staffProfile.text.includes('fill="#8b5cf6"'),
+    staffProfile.text.slice(0, 240)
+  );
+  const staffGuestProfile = await reqWith('', '/profile.php?u=alice');
+  check(
+    'guest sees the staff badge on an admin profile',
+    staffGuestProfile.status === 200 && staffGuestProfile.text.includes('aria-label="Verified staff account"'),
+    staffGuestProfile.text.slice(0, 240)
+  );
+  const staffPostsApi = JSON.parse((await req('/api/v1/posts?username=alice&limit=1')).text);
+  check(
+    'api v1 author has role and verified flag',
+    Boolean(staffPostsApi.posts) &&
+      staffPostsApi.posts.length > 0 &&
+      staffPostsApi.posts[0].author.role === 'admin' &&
+      staffPostsApi.posts[0].author.verified === false,
+    JSON.stringify((staffPostsApi.posts && staffPostsApi.posts[0] && staffPostsApi.posts[0].author) || {}).slice(0, 240)
+  );
+
   // Promote bob to moderator
   const bobId = userId('bob');
   check('found bob id', bobId > 0, String(bobId));
@@ -182,7 +213,7 @@ async function main() {
   check('verified flag is saved', (sqlOne(`SELECT verified FROM users WHERE id = ${bobId}`) || {}).verified === 1);
 
   const bobVerifiedProfile = await req('/profile.php?u=bob');
-  check('verified profile shows the checkmark', bobVerifiedProfile.status === 200 && bobVerifiedProfile.text.includes('aria-label="Verified account"'), bobVerifiedProfile.text.slice(0, 200));
+  check('verified profile shows the blue checkmark, not the staff badge', bobVerifiedProfile.status === 200 && bobVerifiedProfile.text.includes('aria-label="Verified account"') && !bobVerifiedProfile.text.includes('verified-badge-staff'), bobVerifiedProfile.text.slice(0, 200));
   const bobGuestProfile = await reqWith('', '/profile.php?u=bob');
   check('guest sees the checkmark on a verified profile', bobGuestProfile.status === 200 && bobGuestProfile.text.includes('aria-label="Verified account"'), bobGuestProfile.text.slice(0, 200));
   const bobVerifiedSearch = await reqWith('', '/search?q=bob&tab=people');
@@ -200,7 +231,11 @@ async function main() {
   check('admin can verify himself', verifyAlice.status === 200 && verifyAlice.text.includes('User verified.'), verifyAlice.text.slice(0, 160));
   const verifiedFeed = await req('/api/feed.php?user=alice');
   const verifiedFeedHtml = JSON.parse(verifiedFeed.text).html || '';
-  check('verified author post card has the checkmark', verifiedFeedHtml.includes('class="verified-badge"'), verifiedFeedHtml.slice(0, 260));
+  check(
+    'admin post card shows the purple staff badge',
+    verifiedFeedHtml.includes('verified-badge-staff') && verifiedFeedHtml.includes('fill="#8b5cf6"'),
+    verifiedFeedHtml.slice(0, 260)
+  );
   const verifiedPostsApi = await req('/api/v1/posts?username=alice&limit=5');
   const verifiedPostsJson = JSON.parse(verifiedPostsApi.text);
   check('api v1 post author has verified true', verifiedPostsApi.status === 200 && Array.isArray(verifiedPostsJson.posts) && verifiedPostsJson.posts.length > 0 && verifiedPostsJson.posts.every((p) => p.author.verified === true), verifiedPostsApi.text.slice(0, 260));
@@ -213,9 +248,20 @@ async function main() {
     body: JSON.stringify({ post_id: badgePostId, content: 'verified badge comment' }),
   });
   const badgeCommentJson = JSON.parse(badgeComment.text);
-  check('new comment by a verified user has verified true', badgeComment.status === 200 && Boolean(badgeCommentJson.comment) && badgeCommentJson.comment.verified === true, badgeComment.text.slice(0, 240));
+  check(
+    'new comment by an admin has verified true and role admin',
+    badgeComment.status === 200 && Boolean(badgeCommentJson.comment) && badgeCommentJson.comment.verified === true && badgeCommentJson.comment.role === 'admin',
+    badgeComment.text.slice(0, 240)
+  );
   const badgePostPage = await req(`/post.php?id=${badgePostId}`);
-  check('verified comment shows the checkmark on the post page', badgePostPage.status === 200 && badgePostPage.text.includes('verified badge comment') && badgePostPage.text.includes('class="verified-badge"'), badgePostPage.text.slice(0, 240));
+  check(
+    'admin comment shows the purple staff badge on the post page',
+    badgePostPage.status === 200 &&
+      badgePostPage.text.includes('verified badge comment') &&
+      badgePostPage.text.includes('verified-badge-staff') &&
+      badgePostPage.text.includes('fill="#8b5cf6"'),
+    badgePostPage.text.slice(0, 240)
+  );
 
   const unverifyBob = await req('/admin.php', {
     method: 'POST',
@@ -238,6 +284,18 @@ async function main() {
     body: new URLSearchParams({ action: 'set_verified', user_id: String(aliceId), verified: '0', _csrf: csrf(unverifyBob.text) }).toString(),
   });
   check('verification can be removed from the admin himself', unverifyAlice.status === 200 && unverifyAlice.text.includes('Verification removed.'), unverifyAlice.text.slice(0, 160));
+  const aliceStaffStill = await req('/profile.php?u=alice');
+  check(
+    'admin keeps the purple staff badge after unverify',
+    aliceStaffStill.status === 200 && aliceStaffStill.text.includes('aria-label="Verified staff account"') && !aliceStaffStill.text.includes('aria-label="Verified account"'),
+    aliceStaffStill.text.slice(0, 240)
+  );
+  const aliceStaffApi = JSON.parse((await req('/api/v1/users/alice')).text);
+  check(
+    'api v1 admin keeps role admin with verified false',
+    Boolean(aliceStaffApi.user) && aliceStaffApi.user.role === 'admin' && aliceStaffApi.user.verified === false,
+    JSON.stringify(aliceStaffApi.user || {}).slice(0, 240)
+  );
 
   // Admin deletes a post from the admin page
   const postId = postFormId(promoted.text, 'admin delete target post');

@@ -397,7 +397,7 @@ export function adminPage(
     ? `
         <div class="profile-card">
             <h2>Users</h2>
-            <p class="muted">Verify gives an account a blue checkmark. Suspend stops a user from signing in. Terminate closes the account and deletes its posts, comments, likes and tokens. The reason shows on the terminated screen.</p>
+            <p class="muted">Verify gives an account a blue checkmark. Admins always show a purple staff badge. Suspend stops a user from signing in. Terminate closes the account and deletes its posts, comments, likes, follows and tokens. The reason shows on the terminated screen.</p>
             <div class="admin-table-wrap">
                 <table class="admin-table">
                     <thead>

@@ -4,6 +4,33 @@
     return meta ? meta.getAttribute('content') : '';
   }
 
+  function navStart() {
+    if (window.AAmusementNav) window.AAmusementNav.start();
+  }
+
+  function navStop() {
+    if (window.AAmusementNav) window.AAmusementNav.stop();
+  }
+
+  function setBusy(button, busy, label) {
+    if (!button) return;
+    if (busy) {
+      if (!button.dataset.idleLabel) {
+        button.dataset.idleLabel = button.textContent;
+      }
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      button.textContent = label || 'Loading…';
+    } else {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      if (button.dataset.idleLabel) {
+        button.textContent = button.dataset.idleLabel;
+        delete button.dataset.idleLabel;
+      }
+    }
+  }
+
   async function api(url, options) {
     const opts = Object.assign({}, options, {
       headers: Object.assign({}, (options && options.headers) || {}, {
@@ -33,6 +60,13 @@
   }
 
   const VERIFIED_BADGE = '<span class="verified-badge" role="img" aria-label="Verified account" title="Verified account"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path fill="#1d9bf0" d="M12 1.6 14.9 4l3.7-.2 1 3.6 3.1 2-1.4 3.4 1.4 3.4-3.1 2-1 3.6-3.7-.2L12 22.4 9.1 20l-3.7.2-1-3.6-3.1-2 1.4-3.4-1.4-3.4 3.1-2 1-3.6 3.7.2L12 1.6z"/><path fill="#fff" d="m10.7 15.6-3.3-3.3 1.5-1.5 1.8 1.8 4.4-4.4 1.5 1.5-5.9 5.9z"/></svg></span>';
+  const STAFF_BADGE = '<span class="verified-badge verified-badge-staff" role="img" aria-label="Verified staff account" title="Verified staff account"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path fill="#8b5cf6" d="M12 1.6 14.9 4l3.7-.2 1 3.6 3.1 2-1.4 3.4 1.4 3.4-3.1 2-1 3.6-3.7-.2L12 22.4 9.1 20l-3.7.2-1-3.6-3.1-2 1.4-3.4-1.4-3.4 3.1-2 1-3.6 3.7.2L12 1.6z"/><path fill="#fff" d="m10.7 15.6-3.3-3.3 1.5-1.5 1.8 1.8 4.4-4.4 1.5 1.5-5.9 5.9z"/></svg></span>';
+
+  function badgeFor(user) {
+    if (!user) return '';
+    if (user.role === 'admin') return STAFF_BADGE;
+    return user.verified ? VERIFIED_BADGE : '';
+  }
 
   function renderComment(comment) {
     const el = document.createElement('div');
@@ -50,7 +84,7 @@
     el.innerHTML = `
       ${avatarHtml(comment.avatar_url)}
       <div class="comment-body">
-        <strong>${escapeHtml(comment.display_name || comment.username)}</strong>${comment.verified ? VERIFIED_BADGE : ''}
+        <strong>${escapeHtml(comment.display_name || comment.username)}</strong>${badgeFor(comment)}
         <span class="muted">@${escapeHtml(comment.username)} · ${escapeHtml(comment.time_ago)}</span>
         <p>${escapeHtml(comment.content).replace(/\n/g, '<br>')}</p>
         ${actions ? '<div class="comment-actions">' + actions + '</div>' : ''}
@@ -176,7 +210,7 @@
           return `<a class="notif-item${n.read ? '' : ' unread'}" href="${href}" data-notif-id="${Number(n.id)}">
         ${avatarHtml(n.actor.avatar_url)}
         <span class="notif-item-body">
-            <span class="notif-item-meta"><strong>${escapeHtml(name)}</strong>${n.actor.verified ? VERIFIED_BADGE : ''} · ${escapeHtml(n.time_ago || '')}</span>
+            <span class="notif-item-meta"><strong>${escapeHtml(name)}</strong>${badgeFor(n.actor)} · ${escapeHtml(n.time_ago || '')}</span>
             <span class="notif-item-text">${escapeHtml(text.length > 90 ? text.slice(0, 90) + '…' : text)}</span>
         </span>
       </a>`;
@@ -193,6 +227,7 @@
       toast.addEventListener('click', async (event) => {
         event.preventDefault();
         await markRead(n);
+        navStart();
         window.location.href = n.post.url;
       });
       document.body.appendChild(toast);
@@ -211,6 +246,7 @@
         note.onclick = async () => {
           window.focus();
           await markRead(n);
+          navStart();
           window.location.href = n.post.url;
         };
       } catch (err) {
@@ -293,6 +329,7 @@
       const id = Number(link.dataset.notifId || 0);
       const item = items.find((n) => Number(n.id) === id);
       if (item) markRead(item);
+      navStart();
       window.location.href = link.getAttribute('href') || '/home';
     });
 
@@ -352,16 +389,25 @@
     if (composeForm) {
       composeForm.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (composeForm.classList.contains('is-posting')) return;
         const formData = new FormData(composeForm);
         const submitBtn = composeForm.querySelector('button[type="submit"]');
-        submitBtn.disabled = true;
+        const card = composeForm.closest('.compose-card');
+        composeForm.classList.add('is-posting');
+        composeForm.setAttribute('aria-busy', 'true');
+        if (card) card.classList.add('is-posting');
+        setBusy(submitBtn, true, 'Posting…');
+        navStart();
         try {
           await api('/api/posts.php', { method: 'POST', body: formData });
           window.location.href = '/home';
         } catch (err) {
+          composeForm.classList.remove('is-posting');
+          composeForm.removeAttribute('aria-busy');
+          if (card) card.classList.remove('is-posting');
+          setBusy(submitBtn, false);
+          navStop();
           alert(err.message);
-        } finally {
-          submitBtn.disabled = false;
         }
       });
     }
@@ -437,12 +483,15 @@
       root.querySelectorAll('.comment-form').forEach((form) => {
         form.addEventListener('submit', async (e) => {
           e.preventDefault();
+          if (form.classList.contains('is-posting')) return;
           const postId = form.dataset.postId;
           const textarea = form.querySelector('textarea');
           const content = textarea.value.trim();
           if (!content) return;
           const submitBtn = form.querySelector('button[type="submit"]');
-          submitBtn.disabled = true;
+          form.classList.add('is-posting');
+          form.setAttribute('aria-busy', 'true');
+          setBusy(submitBtn, true, 'Posting…');
           try {
             const data = await api('/api/comments.php', {
               method: 'POST',
@@ -464,7 +513,9 @@
           } catch (err) {
             alert(err.message);
           } finally {
-            submitBtn.disabled = false;
+            form.classList.remove('is-posting');
+            form.removeAttribute('aria-busy');
+            setBusy(submitBtn, false);
           }
         });
       });
@@ -501,6 +552,7 @@
               body: JSON.stringify({ post_id: Number(postId) }),
             });
             if (window.location.pathname === '/post.php') {
+              navStart();
               window.location.href = '/home';
               return;
             }
@@ -564,6 +616,37 @@
       }
     });
 
+    // Follow or unfollow an account from a profile page.
+    document.addEventListener('click', async (event) => {
+      const btn = event.target instanceof Element ? event.target.closest('.follow-btn') : null;
+      if (!btn || btn.disabled) return;
+      event.preventDefault();
+      const username = btn.dataset.username || '';
+      if (!username) return;
+      btn.disabled = true;
+      try {
+        const data = await api('/api/follow.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username }),
+        });
+        const following = Boolean(data.following);
+        btn.dataset.following = following ? '1' : '0';
+        btn.setAttribute('aria-pressed', following ? 'true' : 'false');
+        btn.classList.toggle('btn-primary', !following);
+        btn.classList.toggle('btn-ghost', following);
+        btn.classList.toggle('is-following', following);
+        btn.textContent = following ? 'Following' : 'Follow';
+        document.querySelectorAll('[data-followers-count]').forEach((el) => {
+          el.textContent = String(data.followers);
+        });
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     // Open a post page when a post is clicked. Buttons, links, forms and the comments stay as they are.
     document.addEventListener('click', (event) => {
       const target = event.target instanceof Element ? event.target : null;
@@ -579,7 +662,21 @@
       if (!id) return;
       const url = '/post.php?id=' + encodeURIComponent(id);
       if (window.location.pathname + window.location.search === url) return;
+      navStart();
       window.location.href = url;
+    });
+
+    // A page can come back from the browser cache in the middle of a post. Reset it.
+    window.addEventListener('pageshow', (event) => {
+      if (!event.persisted) return;
+      document.querySelectorAll('.is-posting').forEach((el) => el.classList.remove('is-posting'));
+      document.querySelectorAll('[aria-busy="true"]').forEach((el) => el.removeAttribute('aria-busy'));
+      document.querySelectorAll('button[data-idle-label]').forEach((btn) => {
+        btn.disabled = false;
+        btn.textContent = btn.dataset.idleLabel;
+        delete btn.dataset.idleLabel;
+      });
+      navStop();
     });
 
     setupNotifications();
@@ -675,6 +772,7 @@
       // A post added after the feed loaded is not on the page yet. Reload to get it.
       const match = /^#post-(\d+)$/.exec(window.location.hash || '');
       if (match && !findHashPost(match[1]) && postIsNewerThanFeed(match[1])) {
+        navStart();
         window.location.reload();
         return;
       }

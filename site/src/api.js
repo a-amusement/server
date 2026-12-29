@@ -14,6 +14,7 @@ import {
   listNotifications,
   unreadCount,
 } from './notifications.js';
+import { followCounts, isFollowing, followUser, unfollowUser } from './follows.js';
 
 function requireLoginApi(session) {
   if (!session.user) {
@@ -125,6 +126,7 @@ async function commentsApi(request, env, url, session) {
         username: session.user.username,
         display_name: session.user.display_name,
         verified: Boolean(Number(session.user.verified)),
+        role: session.user.role,
         content,
         avatar_url: avatarUrl(session.user),
         time_ago: timeAgo(row.created_at),
@@ -140,7 +142,7 @@ async function commentsApi(request, env, url, session) {
   if (!postId) return json({ ok: true, comments: [] });
 
   const { results } = await env.DB.prepare(
-    `SELECT c.id, c.user_id, c.content, c.created_at, u.username, u.display_name, u.avatar_path, u.verified
+    `SELECT c.id, c.user_id, c.content, c.created_at, u.username, u.display_name, u.avatar_path, u.verified, u.role
      FROM comments c
      JOIN users u ON u.id = c.user_id
      WHERE c.post_id = ?
@@ -157,6 +159,7 @@ async function commentsApi(request, env, url, session) {
       username: row.username,
       display_name: row.display_name,
       verified: Boolean(Number(row.verified)),
+      role: row.role,
       content: row.content,
       avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
       time_ago: timeAgo(row.created_at),
@@ -198,6 +201,29 @@ async function likeApi(request, env, session) {
 
   const stats = await postStats(env, postId, Number(session.user.id));
   return json({ ok: true, liked, likes: stats.likes });
+}
+
+async function followApi(request, env, session) {
+  if (request.method !== 'POST') return jsonError('Method not allowed', 405);
+  const denied = requireLoginApi(session);
+  if (denied) return denied;
+  const input = await readJson(request);
+  if (!csrfValid(request, session, null)) {
+    return jsonError('Your session expired. Reload the page and try again.', 419);
+  }
+  const username = String(input.username || '').trim();
+  if (username === '') return jsonError('Pick a user to follow.');
+  const target = await env.DB.prepare('SELECT id, status FROM users WHERE lower(username) = lower(?)')
+    .bind(username)
+    .first();
+  if (!target || target.status === 'terminated') return jsonError('User not found.', 404);
+  if (Number(target.id) === Number(session.user.id)) return jsonError('You cannot follow yourself.');
+
+  const following = await isFollowing(env, session.user.id, target.id);
+  if (following) await unfollowUser(env, session.user.id, target.id);
+  else await followUser(env, session.user.id, target.id);
+  const counts = await followCounts(env, target.id);
+  return json({ ok: true, following: !following, followers: counts.followers });
 }
 
 async function themeApi(request, env, session) {
@@ -435,6 +461,7 @@ async function notificationsApi(request, env, url, session) {
               username: row.username,
               display_name: row.display_name || row.username,
               verified: Boolean(Number(row.verified)),
+              role: row.role,
               avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
               profile_url: `/profile.php?u=${encodeURIComponent(row.username)}`,
             },
@@ -489,6 +516,8 @@ export async function handleApi(request, env, url, session) {
       return commentsApi(request, env, url, session);
     case '/api/like.php':
       return likeApi(request, env, session);
+    case '/api/follow.php':
+      return followApi(request, env, session);
     case '/api/repost.php':
       return repostApi(request, env, session);
     case '/api/theme.php':

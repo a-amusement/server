@@ -6,6 +6,7 @@ import { nowIso, avatarUrl, bannerUrl, postImageUrl } from './util.js';
 import { fetchPosts, postCursor, attachPostRefs, deletePostTree, resolvePostTarget } from './feed.js';
 import { saveUpload } from './uploads.js';
 import { postBlock, addPost } from './limits.js';
+import { followCounts, followState, followUser, unfollowUser, listFollowers, listFollowing } from './follows.js';
 import { cleanQuery, queryLength, searchUsers, searchPostPage } from './search.js';
 import { getTrends, TREND_WINDOW_DAYS } from './trends.js';
 import {
@@ -107,6 +108,9 @@ function publicUser(user, base, extra = {}) {
     banner_url: user.banner_path ? bannerUrl(user) : null,
     role: user.role,
     verified: Boolean(Number(user.verified)),
+    followers: Number(user.followers || 0),
+    following: Number(user.following || 0),
+    is_following: Boolean(Number(user.is_following)),
     created_at: user.created_at,
     profile_url: `${base}/profile.php?u=${encodeURIComponent(user.username)}`,
     ...extra,
@@ -120,6 +124,7 @@ function publicPost(post, base, depth = 0) {
       reposted_by: {
         username: post.username,
         display_name: post.display_name || post.username,
+        role: post.role,
         verified: Boolean(Number(post.verified)),
         avatar_url: avatarUrl({ avatar_path: post.avatar_path }),
         profile_url: `${base}/profile.php?u=${encodeURIComponent(post.username)}`,
@@ -136,6 +141,7 @@ function publicPost(post, base, depth = 0) {
     author: {
       username: post.username,
       display_name: post.display_name || post.username,
+      role: post.role,
       verified: Boolean(Number(post.verified)),
       avatar_url: avatarUrl({ avatar_path: post.avatar_path }),
       profile_url: `${base}/profile.php?u=${encodeURIComponent(post.username)}`,
@@ -173,7 +179,7 @@ async function findPost(env, postId, viewerId = null) {
   const row = await env.DB.prepare(
     `SELECT p.id, p.user_id, p.content, p.image_path, p.created_at, p.updated_at,
             p.repost_of_id, p.quote_post_id,
-            u.username, u.display_name, u.avatar_path, u.verified,
+            u.username, u.display_name, u.avatar_path, u.role, u.verified,
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes,
             (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments,
             (SELECT COUNT(*) FROM posts rp WHERE rp.repost_of_id = p.id) AS reposts
@@ -334,9 +340,10 @@ async function routeApiV1(request, env, url, who) {
     const posts = await env.DB.prepare('SELECT COUNT(*) AS n FROM posts WHERE user_id = ?')
       .bind(who.user.id)
       .first();
+    const follow = await followState(env, Number(who.user.id), Number(who.user.id));
     return reply({
       ok: true,
-      user: publicUser(who.user, base, { email: who.user.email, posts: Number(posts.n) }),
+      user: publicUser(who.user, base, { email: who.user.email, posts: Number(posts.n), ...follow }),
     });
   }
 
@@ -348,7 +355,38 @@ async function routeApiV1(request, env, url, who) {
     const posts = await env.DB.prepare('SELECT COUNT(*) AS n FROM posts WHERE user_id = ?')
       .bind(user.id)
       .first();
-    return reply({ ok: true, user: publicUser(user, base, { posts: Number(posts.n) }) });
+    const follow = await followState(env, who ? Number(who.user.id) : null, Number(user.id));
+    return reply({ ok: true, user: publicUser(user, base, { posts: Number(posts.n), ...follow }) });
+  }
+
+  // GET /api/v1/users/<username>/followers or /following
+  if (parts.length === 3 && parts[0] === 'users' && (parts[2] === 'followers' || parts[2] === 'following')) {
+    if (method !== 'GET') return fail('Method not allowed.', 405, 'method_not_allowed');
+    const user = await userByName(env, parts[1]);
+    if (!user) return fail('User not found.', 404, 'not_found');
+    const limitRaw = Number(url.searchParams.get('limit') || 20);
+    const limit = Math.max(1, Math.min(100, Number.isFinite(limitRaw) ? Math.trunc(limitRaw) : 20));
+    const viewerId = who ? Number(who.user.id) : null;
+    const rows =
+      parts[2] === 'followers'
+        ? await listFollowers(env, Number(user.id), limit, viewerId)
+        : await listFollowing(env, Number(user.id), limit, viewerId);
+    return reply({ ok: true, users: rows.map((row) => publicUser(row, base)) });
+  }
+
+  // POST or DELETE /api/v1/users/<username>/follow
+  if (parts.length === 3 && parts[0] === 'users' && parts[2] === 'follow') {
+    if (method !== 'POST' && method !== 'DELETE') return fail('Method not allowed.', 405, 'method_not_allowed');
+    if (!who) return fail('Authentication required. Send a token in the Authorization header.', 401, 'unauthorized');
+    const target = await userByName(env, parts[1]);
+    if (!target) return fail('User not found.', 404, 'not_found');
+    if (Number(target.id) === Number(who.user.id)) {
+      return fail('You cannot follow yourself.', 400, 'invalid_request');
+    }
+    if (method === 'POST') await followUser(env, who.user.id, Number(target.id));
+    else await unfollowUser(env, who.user.id, Number(target.id));
+    const counts = await followCounts(env, Number(target.id));
+    return reply({ ok: true, following: method === 'POST', followers: counts.followers });
   }
 
   // GET /api/v1/search
@@ -371,7 +409,7 @@ async function routeApiV1(request, env, url, who) {
 
     let users = [];
     if (type === 'all' || type === 'users') {
-      users = await searchUsers(env, query, limit);
+      users = await searchUsers(env, query, limit, who ? Number(who.user.id) : null);
     }
 
     let posts = [];
@@ -599,7 +637,7 @@ async function routeApiV1(request, env, url, who) {
     if (parts.length === 3 && parts[2] === 'comments') {
       if (method === 'GET') {
         const { results } = await env.DB.prepare(
-          `SELECT c.id, c.content, c.created_at, u.username, u.display_name, u.avatar_path, u.verified
+          `SELECT c.id, c.content, c.created_at, u.username, u.display_name, u.avatar_path, u.role, u.verified
            FROM comments c JOIN users u ON u.id = c.user_id
            WHERE c.post_id = ? ORDER BY c.created_at ASC`
         )
@@ -614,6 +652,7 @@ async function routeApiV1(request, env, url, who) {
             author: {
               username: row.username,
               display_name: row.display_name || row.username,
+              role: row.role,
               verified: Boolean(Number(row.verified)),
               avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
               profile_url: `${base}/profile.php?u=${encodeURIComponent(row.username)}`,
@@ -647,6 +686,7 @@ async function routeApiV1(request, env, url, who) {
               author: {
                 username: who.user.username,
                 display_name: who.user.display_name || who.user.username,
+                role: who.user.role,
                 verified: Boolean(Number(who.user.verified)),
                 avatar_url: avatarUrl(who.user),
                 profile_url: `${base}/profile.php?u=${encodeURIComponent(who.user.username)}`,
@@ -688,6 +728,7 @@ async function routeApiV1(request, env, url, who) {
           actor: {
             username: row.username,
             display_name: row.display_name || row.username,
+            role: row.role,
             verified: Boolean(Number(row.verified)),
             avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
             profile_url: `${base}/profile.php?u=${encodeURIComponent(row.username)}`,

@@ -3,6 +3,7 @@
 import mainCss from '../../assets/css/main.css';
 import appJs from './scripts/app.js.txt';
 import themeJs from './scripts/theme.js.txt';
+import navJs from './scripts/nav.js.txt';
 import swJs from './scripts/sw.js.txt';
 import logo from '../../assets/img/logo.svg';
 import defaultAvatar from '../../assets/img/default-avatar.svg';
@@ -15,6 +16,7 @@ export const assets = {
   '/assets/css/main.css': { body: mainCss, type: 'text/css; charset=utf-8' },
   '/assets/js/app.js': { body: appJs, type: 'text/javascript; charset=utf-8' },
   '/assets/js/theme.js': { body: themeJs, type: 'text/javascript; charset=utf-8' },
+  '/assets/js/nav.js': { body: navJs, type: 'text/javascript; charset=utf-8' },
   '/assets/img/logo.svg': { body: logo, type: 'image/svg+xml' },
   '/assets/img/default-avatar.svg': { body: defaultAvatar, type: 'image/svg+xml' },
 };
@@ -34,7 +36,7 @@ function assetHash(text) {
   return (hash >>> 0).toString(36);
 }
 
-export const assetVersion = assetHash(mainCss + appJs + themeJs);
+export const assetVersion = assetHash(mainCss + appJs + themeJs + navJs);
 
 export function pageStart({ title, bodyClass = '', user = null, head = '', csrf = '' }) {
   const theme = user ? user.theme || 'system' : 'system';
@@ -47,6 +49,7 @@ export function pageStart({ title, bodyClass = '', user = null, head = '', csrf 
     <meta name="csrf-token" content="${csrf}">
     <title>${title} · ${APP_NAME}</title>
     <link rel="stylesheet" href="/assets/css/main.css?v=${assetVersion}">
+    <script src="/assets/js/nav.js?v=${assetVersion}" defer></script>
     <script src="/assets/js/theme.js?v=${assetVersion}" defer></script>
     ${isApp ? `<script src="/assets/js/app.js?v=${assetVersion}" defer></script>` : ''}
     ${head}

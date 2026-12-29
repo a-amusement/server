@@ -93,6 +93,70 @@ img {
   display: none !important;
 }
 
+/* Smooth moves between pages. Browsers with view transitions fade the old
+   page out and the new page in. Other browsers load at once. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+}
+
+@keyframes page-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes page-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+::view-transition-old(root) {
+  animation: 160ms ease-out both page-fade-out;
+}
+
+::view-transition-new(root) {
+  animation: 240ms ease-out both page-fade-in;
+}
+
+/* Thin bar at the top while a page or a post loads. */
+.page-loader {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 100;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.page-loader.is-active {
+  opacity: 1;
+}
+
+.page-loader.is-active .page-loader-bar {
+  animation: page-loader-slide 1s ease-in-out infinite;
+}
+
+.page-loader-bar {
+  height: 100%;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, var(--accent));
+}
+
+@keyframes page-loader-slide {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(360%);
+  }
+}
+
 /* Top bar */
 .topbar {
   position: sticky;
@@ -198,6 +262,28 @@ button.btn-ghost {
 .btn-sm {
   padding: 0.42rem 0.85rem;
   font-size: 0.875rem;
+}
+
+/* A busy button shows a spinner next to its label. */
+button.btn[aria-busy="true"] {
+  cursor: progress;
+}
+
+button.btn[aria-busy="true"]::before {
+  content: "";
+  width: 0.85em;
+  height: 0.85em;
+  flex: 0 0 auto;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: btn-spin 0.7s linear infinite;
+}
+
+@keyframes btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .icon-btn {
@@ -398,6 +484,20 @@ html[data-scheme="dark"] .theme-icon-dark {
 
 .compose-actions .btn {
   padding: 0.5rem 1.15rem;
+}
+
+/* While a post or reply is sent, dim the fields and keep the button spinner. */
+.compose-form.is-posting textarea,
+.compose-form.is-posting .compose-quote,
+.compose-form.is-posting .preview-wrap,
+.compose-form.is-posting .file-label,
+.comment-form.is-posting textarea {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.compose-form.is-posting textarea {
+  cursor: progress;
 }
 
 .file-label {
@@ -997,6 +1097,44 @@ html[data-scheme="dark"] .theme-icon-dark {
   overflow-wrap: anywhere;
 }
 
+.profile-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  margin: 0.85rem 0.25rem 0;
+  font-size: 0.92rem;
+}
+
+.profile-counts a {
+  color: var(--muted);
+}
+
+.profile-counts a:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.profile-counts strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.follow-btn.is-following {
+  color: var(--text);
+}
+
+/* Follower and following list pages. */
+.follow-list-head h1 {
+  margin: 0.15rem 0 0;
+  font-size: 1.2rem;
+}
+
+.follow-back {
+  display: inline-block;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
 /* Old profile header markup, used by the PHP pages. */
 .profile-hero {
   display: flex;
@@ -1542,6 +1680,23 @@ html[data-scheme="dark"] .theme-icon-dark {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .page-loader,
+  .page-loader.is-active .page-loader-bar,
+  button.btn[aria-busy="true"]::before {
+    transition: none;
+    animation: none;
+  }
+
+  .page-loader.is-active .page-loader-bar {
+    width: 100%;
+    background: var(--accent);
+  }
+
+  button.btn[aria-busy="true"]::before {
+    border-right-color: currentColor;
+    opacity: 0.55;
+  }
+
   .welcome-card,
   .page-shell,
   .post-card,

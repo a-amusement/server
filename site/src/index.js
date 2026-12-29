@@ -31,10 +31,11 @@ import { fetchPostPage, fetchPostForQuote, fetchPostById, fetchPostComments, del
 import { saveUpload, serveUpload } from './uploads.js';
 import { handleApi } from './api.js';
 import { removeCommentNotification } from './notifications.js';
+import { followState, listFollowers, listFollowing } from './follows.js';
 import { landingPage } from './pages/landing.js';
 import { aboutPage } from './pages/about.js';
 import { homePage } from './pages/home.js';
-import { profilePage, notFoundPage } from './pages/profile.js';
+import { profilePage, followListPage, notFoundPage } from './pages/profile.js';
 import { postPage, postNotFoundPage } from './pages/post.js';
 import { terminatedPage } from './pages/terminated.js';
 import { loginPage, registerPage } from './pages/auth-pages.js';
@@ -286,7 +287,7 @@ async function handlePage(request, env, url, session) {
     if (query !== '') {
       try {
         if (tab === 'top' || tab === 'people') {
-          users = await searchUsers(env, query, tab === 'top' ? 3 : 20);
+          users = await searchUsers(env, query, tab === 'top' ? 3 : 20, session.user ? Number(session.user.id) : null);
         }
         if (tab !== 'people') {
           const page = await searchPostPage(env, {
@@ -453,6 +454,31 @@ async function handlePage(request, env, url, session) {
     });
   }
 
+  if (path === '/followers' || path === '/followers.php' || path === '/following' || path === '/following.php') {
+    const kind = path.startsWith('/followers') ? 'followers' : 'following';
+    const username = String(url.searchParams.get('u') || '').trim();
+    if (username === '') return redirect('/');
+    const profile = await env.DB.prepare(
+      'SELECT id, username, display_name, avatar_path, verified, role, status FROM users WHERE username = ?'
+    )
+      .bind(username)
+      .first();
+    if (!profile || profile.status === 'terminated') {
+      return new Response(notFoundPage(session.user, token), {
+        status: 404,
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
+    const viewerId = session.user ? Number(session.user.id) : null;
+    const users =
+      kind === 'followers'
+        ? await listFollowers(env, Number(profile.id), 100, viewerId)
+        : await listFollowing(env, Number(profile.id), 100, viewerId);
+    return new Response(followListPage(session.user, token, profile, kind, users), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+
   if (path === '/profile.php') {
     const username = String(url.searchParams.get('u') || '').trim();
     if (username === '') return redirect('/');
@@ -477,7 +503,13 @@ async function handlePage(request, env, url, session) {
     } catch (err) {
       console.error('trends failed', err);
     }
-    return new Response(profilePage(session.user, token, profile, page, trends), {
+    const followInfo = await followState(env, session.user ? Number(session.user.id) : null, Number(profile.id));
+    const follow = {
+      followers: followInfo.followers,
+      following: followInfo.following,
+      isFollowing: followInfo.is_following,
+    };
+    return new Response(profilePage(session.user, token, profile, page, trends, follow), {
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -977,6 +1009,9 @@ async function handlePage(request, env, url, session) {
               await env.DB.prepare('DELETE FROM api_tokens WHERE user_id = ?').bind(targetId).run();
               await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId).run();
               await env.DB.prepare('DELETE FROM freebuff_links WHERE user_id = ?').bind(targetId).run();
+              await env.DB.prepare('DELETE FROM follows WHERE follower_id = ? OR following_id = ?')
+                .bind(targetId, targetId)
+                .run();
               await env.DB.prepare("UPDATE users SET status = 'terminated', status_reason = ?, updated_at = ? WHERE id = ?")
                 .bind(reason, now, targetId)
                 .run();

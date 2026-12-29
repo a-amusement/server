@@ -73,7 +73,10 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
 - Search: `GET /api/v1/search?q=...` finds people and posts (types: all, users, posts, media).
 - Trends: `GET /api/v1/trends?limit=10` lists hashtags and topics from the last 7 days.
 - Notifications: `GET /api/v1/notifications?after=&limit=20` and `POST /api/v1/notifications/read`
-  need a token. New posts, likes and comments make notifications; see Live notifications.
+  need a token. New posts by people you follow, likes and comments make notifications; see Live notifications.
+- Follows: user objects include `followers`, `following` and `is_following`.
+  `POST` and `DELETE /api/v1/users/{username}/follow` follow and unfollow. The lists are
+  `GET /api/v1/users/{username}/followers` and `GET /api/v1/users/{username}/following`.
 - Only the SHA-256 hash of a token is stored, in the `api_tokens` table.
 - Code: `src/api-v1.js`. CORS is open, so browser apps can call it.
 - Rate limit: 60 requests a minute for each token or client address, counted in the `api_rate`
@@ -119,10 +122,38 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
 - An admin can give an account a blue checkmark with Verify in the Users table on `/admin.php`.
   The flag lives in `users.verified` (0 or 1). Unverify clears it. Moderators cannot change it.
   Terminated accounts cannot be verified.
-- The checkmark shows next to the name on the profile page, on post cards and quote posts, on
-  comments, on search person cards and in the home account card. The public API adds `verified`
-  to user objects and author objects. Code: `verifiedBadge()` in `src/util.js`, styles in
+- Admins (`users.role = 'admin'`) always show a purple staff badge, with or without the verified
+  flag. It has the class `verified-badge verified-badge-staff`.
+- The badge shows next to the name on the profile page, on post cards and quote posts, on
+  comments, on search person cards, in the admin user table and in the home account card. The
+  public API adds `verified` and `role` to user objects, post authors, comment authors and
+  notification actors. The web comment and notification API also sends `role`.
+  Code: `verifiedBadge()` in `src/util.js`, browser copies in `assets/js/app.js`, styles in
   `assets/css/main.css`.
+
+## Follows
+
+- A signed-in user can follow another account from its profile page. The button shows Follow or
+  Following. Guests see "Log in to follow". Profiles show follower and following counts, with
+  links to `/followers?u={username}` and `/following?u={username}`. Those pages list accounts.
+- Follows live in the `follows` table: one row for each follower and followed pair, with a unique
+  key on the pair and a check that stops self-follows. Terminating an account deletes its follows.
+- Web API: `POST /api/follow.php` with `{ "username": "name" }` toggles the follow and answers
+  `{ "ok": true, "following": true, "followers": 12 }`. It needs the session cookie and CSRF.
+- Public API: user objects include `followers`, `following` and `is_following` (for the token's
+  account). `POST` and `DELETE /api/v1/users/{username}/follow` follow and unfollow. The lists
+  are `GET /api/v1/users/{username}/followers` and `/following`. See `/api-docs`.
+- Code: `src/follows.js`, routes in `src/index.js`, `src/api.js` and `src/api-v1.js`.
+
+## Smooth page loading
+
+- Page changes fade out and in with cross-document view transitions (`@view-transition` in
+  `assets/css/main.css`). Browsers without this support load pages as before.
+- `assets/js/nav.js` shows a thin loading bar at the top when a page load takes a moment. It
+  loads on every page and hides the bar when the load fails or the page comes back from cache.
+- The Post button and the Reply button show "Posting…" with a spinner while the post is sent.
+  If sending fails, the buttons return to normal. Users who prefer reduced motion get no
+  animations.
 
 ## Trends and landing cards
 
@@ -132,8 +163,8 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
 
 ## Live notifications
 
-- A new post makes a notification for every active user except the author. A like or a comment
-  makes one notification for the post author, unless they did it themselves. Each row has a
+- A new post makes a notification for each active follower of the author, except the author.
+  A like or a comment makes one notification for the post author, unless they did it themselves. Each row has a
   `kind`: `new_post`, `like` or `comment`. The rows live in the `notifications` table. When a post
   is deleted, its notifications go too. Removing a like removes its notification, and deleting a
   comment removes the comment notification.
@@ -163,7 +194,7 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
   `DELETE /api/v1/comments/{id}`.
 - `/admin.php` can suspend or terminate a user. A suspended user is signed out at once and cannot
   sign in again until an admin restores the account. A terminated account is closed for good:
-  its posts, comments, likes, tokens and links are deleted. A terminated profile answers 404.
+  its posts, comments, likes, follows, tokens and links are deleted. A terminated profile answers 404.
 
 ## Notes
 
@@ -173,7 +204,7 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
   `api_rate` table, like the public API limit. Code: `src/limits.js`.
 - New posts are limited to 40 per account in an hour. All accounts together can make new posts
   only while their notifications stay under 10,000 rows in a UTC day. Each new post writes one
-  notification row for every active user except the author, so the daily database write allowance
+  notification row for each active follower of the author, so the daily database write allowance
   of 20,000 rows cannot be used up by a burst. Over a limit the web API answers `429` with
   `Retry-After`, and the public API answers `429` with `code: "rate_limited"`. Code: `src/limits.js`.
 - Session and CSRF handling match the PHP app: a session row holds the CSRF token, and every

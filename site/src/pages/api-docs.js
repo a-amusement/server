@@ -14,7 +14,11 @@ export function apiDocsPage(user, csrf, origin) {
   const endpoints = [
     ['GET', '/api/v1', 'Describe the API.'],
     ['GET', '/api/v1/me', 'Your account. Needs a token.'],
-    ['GET', '/api/v1/users/{username}', 'One profile and its post count.'],
+    ['GET', '/api/v1/users/{username}', 'One profile with its post and follow counts.'],
+    ['GET', '/api/v1/users/{username}/followers', 'People who follow an account. Query: limit.'],
+    ['GET', '/api/v1/users/{username}/following', 'Accounts an account follows. Query: limit.'],
+    ['POST', '/api/v1/users/{username}/follow', 'Follow an account. Needs a token.'],
+    ['DELETE', '/api/v1/users/{username}/follow', 'Unfollow an account. Needs a token.'],
     ['GET', '/api/v1/search', 'Search people and posts. Query: q, type, limit, cursor.'],
     ['GET', '/api/v1/trends', 'Trending hashtags and topics from the last 7 days. Query: limit.'],
     ['GET', '/api/v1/posts', 'Newest posts. Query: username, limit, cursor.'],
@@ -28,7 +32,7 @@ export function apiDocsPage(user, csrf, origin) {
     ['DELETE', '/api/v1/posts/{id}/like', 'Remove your like. Needs a token.'],
     ['POST', '/api/v1/posts/{id}/repost', 'Repost a post. Needs a token.'],
     ['DELETE', '/api/v1/posts/{id}/repost', 'Remove your repost. Needs a token.'],
-    ['GET', '/api/v1/notifications', 'Notifications for new posts, likes and comments. Needs a token. Query: after, limit.'],
+    ['GET', '/api/v1/notifications', 'Notifications for new posts by people you follow, likes and comments. Needs a token. Query: after, limit.'],
     ['POST', '/api/v1/notifications/read', 'Mark notifications read. Needs a token. Body: up_to (optional).'],
   ]
     .map(
@@ -114,6 +118,7 @@ export function apiDocsPage(user, csrf, origin) {
       "author": {
         "username": "goodguy1080",
         "display_name": "goodguy",
+        "role": "user",
         "verified": false,
         "avatar_url": "/assets/img/default-avatar.svg",
         "profile_url": "${base}/profile.php?u=goodguy1080"
@@ -147,6 +152,9 @@ export function apiDocsPage(user, csrf, origin) {
       "banner_url": null,
       "role": "user",
       "verified": false,
+      "followers": 2,
+      "following": 3,
+      "is_following": false,
       "created_at": "2026-12-13T11:58:51.293Z",
       "profile_url": "${base}/profile.php?u=alice"
     }
@@ -161,6 +169,7 @@ export function apiDocsPage(user, csrf, origin) {
       "author": {
         "username": "alice",
         "display_name": "Alice",
+        "role": "user",
         "verified": false,
         "avatar_url": "/assets/img/default-avatar.svg",
         "profile_url": "${base}/profile.php?u=alice"
@@ -175,6 +184,18 @@ export function apiDocsPage(user, csrf, origin) {
             <p><code>q</code> is required and holds up to 100 characters. Search is not case sensitive. Marks like <code>%</code> and <code>_</code> are plain text.</p>
             <p><code>type</code> is <code>all</code> (default), <code>users</code>, <code>posts</code> or <code>media</code> (posts with a photo). <code>users</code> returns people only. <code>limit</code> is 1 to 100 (default 20).</p>
             <p>Posts use <code>cursor</code> and <code>next_cursor</code> the same way as <code>/api/v1/posts</code>. Pass <code>next_cursor</code> back as <code>cursor</code> to get older matches.</p>
+        </div>
+
+        <div class="profile-card">
+            <h2>Follows</h2>
+            <p>Follow accounts to get a notification when they make a new post. Reading needs no token. Follow and unfollow need a token.</p>
+            ${code(`curl -X POST "${base}/api/v1/users/luma/follow" -H "Authorization: Bearer $AA_TOKEN"
+curl -X DELETE "${base}/api/v1/users/luma/follow" -H "Authorization: Bearer $AA_TOKEN"`)}
+            <p>Answer: <code>{"ok":true,"following":true,"followers":12}</code>. <code>POST</code> follows and <code>DELETE</code> unfollows. You can send each one more than once without a change. You cannot follow yourself: the answer is <code>400</code>.</p>
+            ${code(`curl "${base}/api/v1/users/luma/followers?limit=20"
+curl "${base}/api/v1/users/luma/following?limit=20"`)}
+            <p>The answer holds a <code>users</code> list of user objects: <code>{"ok":true,"users":[...]}</code>. <code>limit</code> is 1 to 100 (default 20).</p>
+            <p>Every user object, on these paths and on search, has <code>followers</code> and <code>following</code> counts. It also has <code>is_following</code>: <code>true</code> when the token's account follows that person. Without a token it is <code>false</code>.</p>
         </div>
 
         <div class="profile-card">
@@ -222,6 +243,7 @@ export function apiDocsPage(user, csrf, origin) {
       "actor": {
         "username": "luma",
         "display_name": "Luma",
+        "role": "user",
         "verified": false,
         "avatar_url": "/assets/img/default-avatar.svg",
         "profile_url": "${base}/profile.php?u=luma"
@@ -236,7 +258,7 @@ export function apiDocsPage(user, csrf, origin) {
     }
   ]
 }`)}
-            <p>A new post makes one notification for every active account except the author. A like or a comment makes one notification for the post author, unless they did it themselves. <code>kind</code> is <code>new_post</code>, <code>like</code> or <code>comment</code>. A comment notification has a <code>comment</code> object with <code>id</code> and <code>content</code>; otherwise <code>comment</code> is <code>null</code>. When a post is deleted, its notifications are deleted too. Removing a like removes its notification, and deleting a comment removes the comment notification.</p>
+            <p>A new post makes one notification for each active follower of the author, except the author. A like or a comment makes one notification for the post author, unless they did it themselves. <code>kind</code> is <code>new_post</code>, <code>like</code> or <code>comment</code>. A comment notification has a <code>comment</code> object with <code>id</code> and <code>content</code>; otherwise <code>comment</code> is <code>null</code>. When a post is deleted, its notifications are deleted too. Removing a like removes its notification, and deleting a comment removes the comment notification.</p>
             <p>For live updates, save <code>latest_id</code> and send it as <code>after</code>. The answer then holds only notifications with a higher id. <code>limit</code> is 1 to 50 (default 20).</p>
             <p>Mark notifications as read with <code>up_to</code> (an id), or with no body to mark all:</p>
             ${code(`curl -X POST "${base}/api/v1/notifications/read" \\\n  -H "Authorization: Bearer $AA_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '{"up_to":14}'`)}
@@ -320,7 +342,7 @@ curl -X DELETE "${base}/api/v1/posts/682/repost" -H "Authorization: Bearer $AA_T
                 <li>Any origin may call the API. The site sends CORS headers, so browser apps work too.</li>
                 <li>Be gentle: the site is small. The limit is 60 requests a minute for each token or address.</li>
                 <li>Posts and comments follow the same rules as the site. Spam is removed.</li>
-                <li>Users, post authors, comment authors and notification actors have a <code>verified</code> field. It is <code>true</code> when an admin gave the account a blue checkmark.</li>
+                <li>Users, post authors, comment authors and notification actors have <code>role</code> and <code>verified</code> fields. <code>verified</code> is <code>true</code> when an admin gave the account a blue checkmark. Accounts with role <code>admin</code> show the purple staff badge. User objects also have <code>followers</code>, <code>following</code> and <code>is_following</code>.</li>
             </ul>
         </div>
 

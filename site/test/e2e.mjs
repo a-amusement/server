@@ -102,6 +102,7 @@ async function main() {
   const RUN = Date.now().toString(36).slice(-5);
   const ALICE = 'alice' + RUN;
   const BOB = 'bob' + RUN;
+  const CAROL = 'carol' + RUN;
 
   const landing = await req('/');
   check('landing page is 200', landing.status === 200, String(landing.status));
@@ -124,6 +125,8 @@ async function main() {
 
   const guestLike = await req('/api/like.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"post_id":1}' });
   check('guest like is 401', guestLike.status === 401, String(guestLike.status));
+  const guestFollow = await req('/api/follow.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'alice' }) });
+  check('guest follow is 401', guestFollow.status === 401, String(guestFollow.status));
 
   const alice = await register(ALICE, ALICE + '@example.com');
   check('register alice redirects to feed', alice.res.status === 302 && alice.res.location === '/home', `${alice.res.status} ${alice.res.location}`);
@@ -178,7 +181,7 @@ async function main() {
   const c1 = await req('/api/comments.php', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': aliceToken }, body: JSON.stringify({ post_id: p1json.post_id, content: 'First comment' }) });
   const c1json = JSON.parse(c1.text);
   check('comment is created', c1.status === 200 && c1json.ok && c1json.comments === 1, c1.text.slice(0, 120));
-  check('comment reply has author', c1json.comment && c1json.comment.username === ALICE && c1json.comment.time_ago === 'just now', c1.text.slice(0, 200));
+  check('comment reply has author', c1json.comment && c1json.comment.username === ALICE && c1json.comment.role === 'user' && c1json.comment.time_ago === 'just now', c1.text.slice(0, 200));
   const list = await req(`/api/comments.php?post_id=${p1json.post_id}`);
   const listJson = JSON.parse(list.text);
   check('comment list works', list.status === 200 && listJson.comments.length === 1 && listJson.comments[0].content === 'First comment');
@@ -265,7 +268,78 @@ async function main() {
   const bob = await register(BOB, BOB + '@example.com');
   check('register bob works', bob.res.status === 302);
   const bobHome = await req('/home');
-  const bobToken = csrf(bobHome.text);
+  let bobToken = csrf(bobHome.text);
+
+  // --- Follows ---
+  const bobOwnProfile = await req('/profile.php?u=' + BOB);
+  check(
+    'own profile has edit profile and no follow button',
+    bobOwnProfile.status === 200 && bobOwnProfile.text.includes('Edit profile') && !bobOwnProfile.text.includes('follow-btn'),
+    bobOwnProfile.text.slice(0, 200)
+  );
+
+  const followNoCsrf = await req('/api/follow.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: ALICE }) });
+  check('follow without csrf is 419', followNoCsrf.status === 419, String(followNoCsrf.status));
+  const selfFollow = await req('/api/follow.php', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': bobToken }, body: JSON.stringify({ username: BOB }) });
+  check('cannot follow yourself', selfFollow.status === 400 && JSON.parse(selfFollow.text).error.includes('cannot follow yourself'), selfFollow.text.slice(0, 120));
+  const followMissing = await req('/api/follow.php', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': bobToken }, body: JSON.stringify({ username: 'nobody' + RUN }) });
+  check('follow of a missing user is 404', followMissing.status === 404, String(followMissing.status));
+
+  const follow1 = await req('/api/follow.php', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': bobToken }, body: JSON.stringify({ username: ALICE }) });
+  const follow1Json = JSON.parse(follow1.text);
+  check('bob can follow alice', follow1.status === 200 && follow1Json.following === true && follow1Json.followers === 1, follow1.text.slice(0, 120));
+
+  const aliceProfileFollowed = await req('/profile.php?u=' + ALICE);
+  check(
+    'profile shows the following button and follower count',
+    aliceProfileFollowed.text.includes('follow-btn btn-ghost is-following') &&
+      aliceProfileFollowed.text.includes('data-username="' + ALICE + '"') &&
+      aliceProfileFollowed.text.includes('aria-pressed="true"') &&
+      aliceProfileFollowed.text.includes('>Following</button>') &&
+      aliceProfileFollowed.text.includes('data-followers-count>1</strong> Followers'),
+    aliceProfileFollowed.text.slice(0, 240)
+  );
+  const bobProfileFollowed = await req('/profile.php?u=' + BOB);
+  check('following count goes up on the follower profile', bobProfileFollowed.text.includes('data-following-count>1</strong> Following'), bobProfileFollowed.text.slice(0, 240));
+
+  const aliceFollowersPage = await req('/followers?u=' + ALICE);
+  check(
+    'followers page lists the follower',
+    aliceFollowersPage.status === 200 && aliceFollowersPage.text.includes('<h1>Followers</h1>') && aliceFollowersPage.text.includes('@' + BOB),
+    aliceFollowersPage.text.slice(0, 200)
+  );
+  const bobFollowingPage = await req('/following?u=' + BOB);
+  check(
+    'following page lists the followed account',
+    bobFollowingPage.status === 200 && bobFollowingPage.text.includes('<h1>Following</h1>') && bobFollowingPage.text.includes('@' + ALICE),
+    bobFollowingPage.text.slice(0, 200)
+  );
+  const missingFollowersPage = await req('/followers?u=nobody' + RUN);
+  check('followers page for a missing user is 404', missingFollowersPage.status === 404, String(missingFollowersPage.status));
+
+  const unfollow1 = await req('/api/follow.php', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': bobToken }, body: JSON.stringify({ username: ALICE }) });
+  const unfollow1Json = JSON.parse(unfollow1.text);
+  check('follow button toggles to unfollow', unfollow1.status === 200 && unfollow1Json.following === false && unfollow1Json.followers === 0, unfollow1.text.slice(0, 120));
+  const follow2 = await req('/api/follow.php', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': bobToken }, body: JSON.stringify({ username: ALICE }) });
+  const follow2Json = JSON.parse(follow2.text);
+  check('bob can follow alice again', follow2.status === 200 && follow2Json.following === true && follow2Json.followers === 1, follow2.text.slice(0, 120));
+
+  await login(ALICE + '@example.com');
+  const aliceFollowHome = await req('/home');
+  const aliceFollowToken = csrf(aliceFollowHome.text);
+  const aliceFollowsBob = await req('/api/follow.php', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': aliceFollowToken }, body: JSON.stringify({ username: BOB }) });
+  const aliceFollowsBobJson = JSON.parse(aliceFollowsBob.text);
+  check('alice can follow bob', aliceFollowsBob.status === 200 && aliceFollowsBobJson.following === true && aliceFollowsBobJson.followers === 1, aliceFollowsBob.text.slice(0, 120));
+  const bobProfileAsAlice = await req('/profile.php?u=' + BOB);
+  check(
+    'bob profile shows alice follows him',
+    bobProfileAsAlice.text.includes('data-followers-count>1</strong> Followers') && bobProfileAsAlice.text.includes('follow-btn btn-ghost is-following'),
+    bobProfileAsAlice.text.slice(0, 240)
+  );
+
+  await login(BOB + '@example.com');
+  const bobHomeAgain = await req('/home');
+  bobToken = csrf(bobHomeAgain.text);
 
   const bobDelete = await req('/api/delete-post.php', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': bobToken }, body: JSON.stringify({ post_id: p1json.post_id }) });
   check('cannot delete another user post', bobDelete.status === 403, bobDelete.text.slice(0, 120));
@@ -323,6 +397,13 @@ async function main() {
   const guestPost = await req('/api/posts.php', { method: 'POST', body: new FormData() });
   check('guest cannot post', guestPost.status === 401, String(guestPost.status));
 
+  const guestProfileView = await req('/profile.php?u=' + ALICE);
+  check(
+    'guest sees a log in link instead of the follow button',
+    guestProfileView.status === 200 && guestProfileView.text.includes('Log in to follow') && !guestProfileView.text.includes('follow-btn'),
+    guestProfileView.text.slice(0, 240)
+  );
+
   // --- Service worker ---
   const sw = await req('/sw.js');
   check('service worker is served from the root', sw.status === 200 && /javascript/.test(sw.type || ''), `${sw.status} ${sw.type}`);
@@ -331,6 +412,9 @@ async function main() {
   // --- Notifications for new posts ---
   const guestNotifs = await req('/api/notifications.php');
   check('guest notifications api is 401', guestNotifs.status === 401, String(guestNotifs.status));
+
+  const carol = await register(CAROL, CAROL + '@example.com');
+  check('register carol works', carol.res.status === 302, String(carol.res.status));
 
   const aliceLogin2 = await login(ALICE + '@example.com');
   check('alice can log in again', aliceLogin2.status === 302, `${aliceLogin2.status} ${aliceLogin2.location}`);
@@ -346,13 +430,21 @@ async function main() {
   check('author gets no notification for own post', !ownNotif, JSON.stringify(ownNotif || {}));
   check('author sees unread notifications from other people', aliceNotifs.unread >= 1, String(aliceNotifs.unread));
 
+  await login(CAROL + '@example.com');
+  const carolNotifs = JSON.parse((await req('/api/notifications.php')).text);
+  check(
+    'a user who does not follow gets no new-post notification',
+    !(carolNotifs.notifications || []).some((n) => n.kind === 'new_post' && n.actor.username === ALICE),
+    JSON.stringify(carolNotifs.notifications || []).slice(0, 300)
+  );
+
   await login(BOB + '@example.com');
   const bobHome2 = await req('/home');
   const bobToken2 = csrf(bobHome2.text);
   const bobNotifs = JSON.parse((await req('/api/notifications.php')).text);
   const bobNotif = (bobNotifs.notifications || []).find((n) => n.post_id === notifyPostId);
-  check('other user gets a notification for the new post', Boolean(bobNotif) && bobNotif.kind === 'new_post' && bobNotif.read === false, JSON.stringify(bobNotif || bobNotifs).slice(0, 300));
-  check('notification names the author and post', Boolean(bobNotif) && bobNotif.actor.username === ALICE && bobNotif.post.content === 'notification target post from alice' && bobNotif.post.url === `/home#post-${notifyPostId}`, JSON.stringify(bobNotif || {}).slice(0, 300));
+  check('follower gets a notification for the new post', Boolean(bobNotif) && bobNotif.kind === 'new_post' && bobNotif.read === false, JSON.stringify(bobNotif || bobNotifs).slice(0, 300));
+  check('notification names the author and post', Boolean(bobNotif) && bobNotif.actor.username === ALICE && bobNotif.actor.role === 'user' && bobNotif.post.content === 'notification target post from alice' && bobNotif.post.url === `/home#post-${notifyPostId}`, JSON.stringify(bobNotif || {}).slice(0, 300));
   check('notification list has an unread count and latest id', bobNotifs.unread >= 1 && bobNotifs.latest_id >= (bobNotif ? bobNotif.id : 0), `${bobNotifs.unread} ${bobNotifs.latest_id}`);
 
   const markRes = await req('/api/notifications.php', {
@@ -379,7 +471,7 @@ async function main() {
   const v1Json = JSON.parse(v1List.text);
   const v1Notif = (v1Json.notifications || []).find((n) => n.post_id === notifyPostId);
   check('api v1 returns notifications', v1List.status === 200 && v1Json.ok === true && Boolean(v1Notif) && v1Notif.id === (bobNotif ? bobNotif.id : -1) && v1Notif.read === true, v1List.text.slice(0, 300));
-  check('api v1 notification has absolute urls', Boolean(v1Notif) && v1Notif.post.url.endsWith(`/home#post-${notifyPostId}`) && v1Notif.actor.profile_url.endsWith(`/profile.php?u=${ALICE}`), JSON.stringify(v1Notif || {}).slice(0, 300));
+  check('api v1 notification has absolute urls', Boolean(v1Notif) && v1Notif.post.url.endsWith(`/home#post-${notifyPostId}`) && v1Notif.actor.profile_url.endsWith(`/profile.php?u=${ALICE}`) && v1Notif.actor.role === 'user', JSON.stringify(v1Notif || {}).slice(0, 300));
 
   const aliceLogin3 = await login(ALICE + '@example.com');
   check('alice can log in for the second post', aliceLogin3.status === 302, String(aliceLogin3.status));
@@ -412,6 +504,83 @@ async function main() {
   check('alice can delete the notification post', delNotifyPost.status === 200, delNotifyPost.text.slice(0, 120));
   const v1AfterDelete = JSON.parse((await req('/api/v1/notifications?limit=50', { headers: { Authorization: 'Bearer ' + bobApiToken } })).text);
   check('deleted post removes its notifications', !(v1AfterDelete.notifications || []).some((n) => n.post_id === secondPostId), JSON.stringify(v1AfterDelete.notifications || []).slice(0, 200));
+
+  // --- Follows in the public API ---
+  const v1AliceAsBob = await req('/api/v1/users/' + ALICE, { headers: { Authorization: 'Bearer ' + bobApiToken } });
+  const v1AliceAsBobJson = JSON.parse(v1AliceAsBob.text);
+  check(
+    'api v1 user has follow counts and is_following',
+    v1AliceAsBob.status === 200 &&
+      Boolean(v1AliceAsBobJson.user) &&
+      v1AliceAsBobJson.user.followers === 1 &&
+      v1AliceAsBobJson.user.following === 1 &&
+      v1AliceAsBobJson.user.is_following === true,
+    v1AliceAsBob.text.slice(0, 300)
+  );
+  const v1AliceGuest = JSON.parse((await req('/api/v1/users/' + ALICE)).text);
+  check(
+    'api v1 guest sees is_following false',
+    Boolean(v1AliceGuest.user) && v1AliceGuest.user.followers === 1 && v1AliceGuest.user.is_following === false,
+    JSON.stringify(v1AliceGuest.user || {}).slice(0, 240)
+  );
+  const v1Me = JSON.parse((await req('/api/v1/me', { headers: { Authorization: 'Bearer ' + bobApiToken } })).text);
+  check(
+    'api v1 me has follow counts',
+    Boolean(v1Me.user) && v1Me.user.followers === 1 && v1Me.user.following === 1 && v1Me.user.is_following === false,
+    JSON.stringify(v1Me.user || {}).slice(0, 240)
+  );
+  const v1SearchCarol = JSON.parse((await req('/api/v1/search?q=' + encodeURIComponent(CAROL) + '&type=users')).text);
+  const carolSearchUser = (v1SearchCarol.users || []).find((u) => u.username === CAROL);
+  check(
+    'api v1 search users have follow fields',
+    Boolean(carolSearchUser) && carolSearchUser.followers === 0 && carolSearchUser.following === 0 && carolSearchUser.is_following === false,
+    JSON.stringify(carolSearchUser || {}).slice(0, 240)
+  );
+
+  const v1FollowNoToken = await req('/api/v1/users/' + CAROL + '/follow', { method: 'POST' });
+  check('api v1 follow needs a token', v1FollowNoToken.status === 401, String(v1FollowNoToken.status));
+  const v1FollowSelf = await req('/api/v1/users/' + BOB + '/follow', { method: 'POST', headers: { Authorization: 'Bearer ' + bobApiToken } });
+  check('api v1 cannot follow yourself', v1FollowSelf.status === 400, v1FollowSelf.text.slice(0, 120));
+  const v1FollowMissing = await req('/api/v1/users/nobody' + RUN + '/follow', { method: 'POST', headers: { Authorization: 'Bearer ' + bobApiToken } });
+  check('api v1 follow of a missing user is 404', v1FollowMissing.status === 404, String(v1FollowMissing.status));
+  const v1FollowCarol = await req('/api/v1/users/' + CAROL + '/follow', { method: 'POST', headers: { Authorization: 'Bearer ' + bobApiToken } });
+  const v1FollowCarolJson = JSON.parse(v1FollowCarol.text);
+  check('api v1 follow works', v1FollowCarol.status === 200 && v1FollowCarolJson.following === true && v1FollowCarolJson.followers === 1, v1FollowCarol.text.slice(0, 120));
+  const v1FollowCarolAgain = await req('/api/v1/users/' + CAROL + '/follow', { method: 'POST', headers: { Authorization: 'Bearer ' + bobApiToken } });
+  check('api v1 follow twice keeps one follow', v1FollowCarolAgain.status === 200 && JSON.parse(v1FollowCarolAgain.text).followers === 1, v1FollowCarolAgain.text.slice(0, 120));
+
+  const v1CarolFollowers = JSON.parse((await req('/api/v1/users/' + CAROL + '/followers', { headers: { Authorization: 'Bearer ' + bobApiToken } })).text);
+  check(
+    'api v1 followers list has the follower',
+    (v1CarolFollowers.users || []).some((u) => u.username === BOB && u.is_following === false && u.followers === 1),
+    JSON.stringify(v1CarolFollowers).slice(0, 300)
+  );
+  const v1BobFollowing = JSON.parse((await req('/api/v1/users/' + BOB + '/following', { headers: { Authorization: 'Bearer ' + bobApiToken } })).text);
+  check(
+    'api v1 following list has follow state',
+    (v1BobFollowing.users || []).some((u) => u.username === ALICE && u.is_following === true) &&
+      (v1BobFollowing.users || []).some((u) => u.username === CAROL && u.is_following === true),
+    JSON.stringify(v1BobFollowing).slice(0, 300)
+  );
+  const v1UnfollowCarol = await req('/api/v1/users/' + CAROL + '/follow', { method: 'DELETE', headers: { Authorization: 'Bearer ' + bobApiToken } });
+  const v1UnfollowCarolJson = JSON.parse(v1UnfollowCarol.text);
+  check('api v1 unfollow works', v1UnfollowCarol.status === 200 && v1UnfollowCarolJson.following === false && v1UnfollowCarolJson.followers === 0, v1UnfollowCarol.text.slice(0, 120));
+  const v1UnfollowAlice = await req('/api/v1/users/' + ALICE + '/follow', { method: 'DELETE', headers: { Authorization: 'Bearer ' + bobApiToken } });
+  const v1UnfollowAliceJson = JSON.parse(v1UnfollowAlice.text);
+  check('bob can unfollow alice through api v1', v1UnfollowAlice.status === 200 && v1UnfollowAliceJson.following === false && v1UnfollowAliceJson.followers === 0, v1UnfollowAlice.text.slice(0, 120));
+
+  // --- New-post notifications stop after an unfollow ---
+  const unfollowedPost = await makePost(aliceToken3, 'post after unfollow');
+  const unfollowedPostId = JSON.parse(unfollowedPost.text).post_id;
+  check('post after unfollow is created', unfollowedPost.status === 200 && unfollowedPostId > 0, unfollowedPost.text.slice(0, 120));
+  const afterUnfollowNotifs = JSON.parse((await req('/api/v1/notifications?limit=50', { headers: { Authorization: 'Bearer ' + bobApiToken } })).text);
+  check(
+    'unfollowed user gets no new-post notification',
+    !(afterUnfollowNotifs.notifications || []).some((n) => n.kind === 'new_post' && n.post_id === unfollowedPostId),
+    JSON.stringify(afterUnfollowNotifs.notifications || []).slice(0, 300)
+  );
+  const aliceProfileAfterUnfollow = await req('/profile.php?u=' + ALICE);
+  check('alice follower count drops after unfollow', aliceProfileAfterUnfollow.text.includes('data-followers-count>0</strong> Followers'), aliceProfileAfterUnfollow.text.slice(0, 240));
 
   // --- Notifications for likes and comments ---
   const bobLikeV1 = await req(`/api/v1/posts/${notifyPostId}/like`, {
@@ -495,7 +664,7 @@ async function main() {
   });
   const bobCommentV1Json = JSON.parse(bobCommentV1.text);
   const bobCommentV1Id = bobCommentV1Json.comment && bobCommentV1Json.comment.id;
-  check('bob can comment through api v1', bobCommentV1.status === 201 && bobCommentV1Id > 0, bobCommentV1.text.slice(0, 160));
+  check('bob can comment through api v1', bobCommentV1.status === 201 && bobCommentV1Id > 0 && bobCommentV1Json.comment.author.role === 'user', bobCommentV1.text.slice(0, 160));
 
   const afterBobComment = JSON.parse((await req('/api/notifications.php')).text);
   const commentNotif = (afterBobComment.notifications || []).find(

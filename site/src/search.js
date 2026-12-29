@@ -20,12 +20,15 @@ export function escapeLike(value) {
   return String(value).replace(/!/g, '!!').replace(/%/g, '!%').replace(/_/g, '!_');
 }
 
-export async function searchUsers(env, query, limit = 20) {
+export async function searchUsers(env, query, limit = 20, viewerId = null) {
   const size = Math.max(1, Math.min(100, Math.trunc(Number(limit)) || 20));
   const pattern = `%${escapeLike(query)}%`;
   const prefix = `${escapeLike(query)}%`;
   const { results } = await env.DB.prepare(
-    `SELECT id, username, display_name, bio, avatar_path, role, verified, created_at
+    `SELECT id, username, display_name, bio, avatar_path, role, verified, created_at,
+            (SELECT COUNT(*) FROM follows WHERE following_id = users.id) AS followers,
+            (SELECT COUNT(*) FROM follows WHERE follower_id = users.id) AS following,
+            EXISTS (SELECT 1 FROM follows WHERE follower_id = ? AND following_id = users.id) AS is_following
      FROM users
      WHERE status <> 'terminated'
        AND (lower(username) LIKE lower(?) ESCAPE '!'
@@ -40,7 +43,7 @@ export async function searchUsers(env, query, limit = 20) {
      END, username ASC
      LIMIT ?`
   )
-    .bind(pattern, pattern, pattern, query, prefix, query, prefix, size)
+    .bind(Number(viewerId) || 0, pattern, pattern, pattern, query, prefix, query, prefix, size)
     .all();
 
   return (results || []).map((row) => ({
@@ -51,6 +54,9 @@ export async function searchUsers(env, query, limit = 20) {
     avatar_path: row.avatar_path,
     role: row.role,
     verified: Boolean(Number(row.verified)),
+    followers: Number(row.followers || 0),
+    following: Number(row.following || 0),
+    is_following: Boolean(Number(row.is_following)),
     created_at: row.created_at,
   }));
 }

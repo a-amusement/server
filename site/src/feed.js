@@ -137,7 +137,7 @@ export async function fetchPostById(env, postId, viewerId = null) {
 // Comments of one post, oldest first, with the actions this viewer can use.
 export async function fetchPostComments(env, postId, viewer = null) {
   const { results } = await env.DB.prepare(
-    `SELECT c.id, c.user_id, c.content, c.created_at, u.username, u.display_name, u.avatar_path, u.verified
+    `SELECT c.id, c.user_id, c.content, c.created_at, u.username, u.display_name, u.avatar_path, u.verified, u.role
      FROM comments c
      JOIN users u ON u.id = c.user_id
      WHERE c.post_id = ?
@@ -153,6 +153,7 @@ export async function fetchPostComments(env, postId, viewer = null) {
     content: row.content,
     avatar_path: row.avatar_path,
     verified: Boolean(Number(row.verified)),
+    role: row.role,
     time_ago: timeAgo(row.created_at),
     can_delete: Boolean(viewer && (Number(viewer.id) === Number(row.user_id) || isModerator(viewer))),
     can_report: Boolean(viewer && Number(viewer.id) !== Number(row.user_id)),

@@ -52,13 +52,24 @@ export function bannerUrl(user) {
 const VERIFIED_ICON =
   '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path fill="#1d9bf0" d="M12 1.6 14.9 4l3.7-.2 1 3.6 3.1 2-1.4 3.4 1.4 3.4-3.1 2-1 3.6-3.7-.2L12 22.4 9.1 20l-3.7.2-1-3.6-3.1-2 1.4-3.4-1.4-3.4 3.1-2 1-3.6 3.7.2L12 1.6z"/><path fill="#fff" d="m10.7 15.6-3.3-3.3 1.5-1.5 1.8 1.8 4.4-4.4 1.5 1.5-5.9 5.9z"/></svg>';
 
-/** True when an admin gave the account a blue checkmark. */
-export function isVerified(user) {
-  return Boolean(user && Number(user.verified));
+const STAFF_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path fill="#8b5cf6" d="M12 1.6 14.9 4l3.7-.2 1 3.6 3.1 2-1.4 3.4 1.4 3.4-3.1 2-1 3.6-3.7-.2L12 22.4 9.1 20l-3.7.2-1-3.6-3.1-2 1.4-3.4-1.4-3.4 3.1-2 1-3.6 3.7.2L12 1.6z"/><path fill="#fff" d="m10.7 15.6-3.3-3.3 1.5-1.5 1.8 1.8 4.4-4.4 1.5 1.5-5.9 5.9z"/></svg>';
+
+/** True for an admin account. Admins always show the purple staff badge. */
+export function isStaff(user) {
+  return Boolean(user && user.role === 'admin');
 }
 
-/** Blue checkmark for a verified account, or an empty string. */
+/** True when the account shows a badge: staff always, or with an admin-granted blue checkmark. */
+export function isVerified(user) {
+  return isStaff(user) || Boolean(user && Number(user.verified));
+}
+
+/** Blue checkmark for a verified account, purple for an admin, or an empty string. */
 export function verifiedBadge(user) {
+  if (isStaff(user)) {
+    return `<span class="verified-badge verified-badge-staff" role="img" aria-label="Verified staff account" title="Verified staff account">${STAFF_ICON}</span>`;
+  }
   if (!isVerified(user)) return '';
   return `<span class="verified-badge" role="img" aria-label="Verified account" title="Verified account">${VERIFIED_ICON}</span>`;
 }
