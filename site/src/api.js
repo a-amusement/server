@@ -1,6 +1,6 @@
 // JSON endpoints, the same paths and replies as the PHP api/ folder.
 
-import { json, jsonError, e, nl2br, timeAgo, avatarUrl, postImageUrl, nowIso } from './util.js';
+import { json, jsonError, e, nl2br, timeAgo, avatarUrl, postImageUrl, nowIso, verifiedBadgeType } from './util.js';
 import { csrfValid, isModerator } from './auth.js';
 import { fetchPostPage, postStats, renderPostCard, resolvePostTarget, deletePostTree } from './feed.js';
 import { saveUpload } from './uploads.js';
@@ -126,6 +126,7 @@ async function commentsApi(request, env, url, session) {
         username: session.user.username,
         display_name: session.user.display_name,
         verified: Boolean(Number(session.user.verified)),
+        verified_badge: verifiedBadgeType(session.user),
         role: session.user.role,
         content,
         avatar_url: avatarUrl(session.user),
@@ -159,6 +160,7 @@ async function commentsApi(request, env, url, session) {
       username: row.username,
       display_name: row.display_name,
       verified: Boolean(Number(row.verified)),
+      verified_badge: verifiedBadgeType(row),
       role: row.role,
       content: row.content,
       avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
@@ -461,6 +463,7 @@ async function notificationsApi(request, env, url, session) {
               username: row.username,
               display_name: row.display_name || row.username,
               verified: Boolean(Number(row.verified)),
+              verified_badge: verifiedBadgeType(row),
               role: row.role,
               avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
               profile_url: `/profile.php?u=${encodeURIComponent(row.username)}`,

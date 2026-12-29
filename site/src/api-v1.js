@@ -2,7 +2,7 @@
 // Clients sign in with a personal token: Authorization: Bearer aa_<hex>.
 // The same code serves preview and production. See pages/api-docs.js.
 
-import { nowIso, avatarUrl, bannerUrl, postImageUrl } from './util.js';
+import { nowIso, avatarUrl, bannerUrl, postImageUrl, verifiedBadgeType } from './util.js';
 import { fetchPosts, postCursor, attachPostRefs, deletePostTree, resolvePostTarget } from './feed.js';
 import { saveUpload } from './uploads.js';
 import { postBlock, addPost } from './limits.js';
@@ -108,6 +108,7 @@ function publicUser(user, base, extra = {}) {
     banner_url: user.banner_path ? bannerUrl(user) : null,
     role: user.role,
     verified: Boolean(Number(user.verified)),
+    verified_badge: verifiedBadgeType(user),
     followers: Number(user.followers || 0),
     following: Number(user.following || 0),
     is_following: Boolean(Number(user.is_following)),
@@ -126,6 +127,7 @@ function publicPost(post, base, depth = 0) {
         display_name: post.display_name || post.username,
         role: post.role,
         verified: Boolean(Number(post.verified)),
+        verified_badge: verifiedBadgeType(post),
         avatar_url: avatarUrl({ avatar_path: post.avatar_path }),
         profile_url: `${base}/profile.php?u=${encodeURIComponent(post.username)}`,
       },
@@ -143,6 +145,7 @@ function publicPost(post, base, depth = 0) {
       display_name: post.display_name || post.username,
       role: post.role,
       verified: Boolean(Number(post.verified)),
+      verified_badge: verifiedBadgeType(post),
       avatar_url: avatarUrl({ avatar_path: post.avatar_path }),
       profile_url: `${base}/profile.php?u=${encodeURIComponent(post.username)}`,
     },
@@ -654,6 +657,7 @@ async function routeApiV1(request, env, url, who) {
               display_name: row.display_name || row.username,
               role: row.role,
               verified: Boolean(Number(row.verified)),
+              verified_badge: verifiedBadgeType(row),
               avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
               profile_url: `${base}/profile.php?u=${encodeURIComponent(row.username)}`,
             },
@@ -688,6 +692,7 @@ async function routeApiV1(request, env, url, who) {
                 display_name: who.user.display_name || who.user.username,
                 role: who.user.role,
                 verified: Boolean(Number(who.user.verified)),
+                verified_badge: verifiedBadgeType(who.user),
                 avatar_url: avatarUrl(who.user),
                 profile_url: `${base}/profile.php?u=${encodeURIComponent(who.user.username)}`,
               },
@@ -730,6 +735,7 @@ async function routeApiV1(request, env, url, who) {
             display_name: row.display_name || row.username,
             role: row.role,
             verified: Boolean(Number(row.verified)),
+            verified_badge: verifiedBadgeType(row),
             avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
             profile_url: `${base}/profile.php?u=${encodeURIComponent(row.username)}`,
           },

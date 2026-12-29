@@ -65,12 +65,20 @@ export function isVerified(user) {
   return isStaff(user) || Boolean(user && Number(user.verified));
 }
 
+/** The checkmark for the API: 'staff', 'verified', or null. */
+export function verifiedBadgeType(user) {
+  if (isStaff(user)) return 'staff';
+  if (isVerified(user)) return 'verified';
+  return null;
+}
+
 /** Blue checkmark for a verified account, purple for an admin, or an empty string. */
 export function verifiedBadge(user) {
-  if (isStaff(user)) {
+  const type = verifiedBadgeType(user);
+  if (type === 'staff') {
     return `<span class="verified-badge verified-badge-staff" role="img" aria-label="Verified staff account" title="Verified staff account">${STAFF_ICON}</span>`;
   }
-  if (!isVerified(user)) return '';
+  if (type !== 'verified') return '';
   return `<span class="verified-badge" role="img" aria-label="Verified account" title="Verified account">${VERIFIED_ICON}</span>`;
 }
 

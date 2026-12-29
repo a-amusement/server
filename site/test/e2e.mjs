@@ -114,6 +114,13 @@ async function main() {
   check('about page is 200', about.status === 200);
   check('about has association text', about.text.includes('The OneLyte Association'));
 
+  const apiDocs = await req('/api-docs');
+  check(
+    'api docs explain verified checkmarks',
+    apiDocs.status === 200 && apiDocs.text.includes('Verified checkmarks') && apiDocs.text.includes('verified_badge'),
+    apiDocs.text.slice(0, 120)
+  );
+
   const homeGuest = await req('/home');
   check('guest feed redirects to login', homeGuest.status === 302 && homeGuest.location === '/login.php', `${homeGuest.status} ${homeGuest.location}`);
 
@@ -471,7 +478,7 @@ async function main() {
   const v1Json = JSON.parse(v1List.text);
   const v1Notif = (v1Json.notifications || []).find((n) => n.post_id === notifyPostId);
   check('api v1 returns notifications', v1List.status === 200 && v1Json.ok === true && Boolean(v1Notif) && v1Notif.id === (bobNotif ? bobNotif.id : -1) && v1Notif.read === true, v1List.text.slice(0, 300));
-  check('api v1 notification has absolute urls', Boolean(v1Notif) && v1Notif.post.url.endsWith(`/home#post-${notifyPostId}`) && v1Notif.actor.profile_url.endsWith(`/profile.php?u=${ALICE}`) && v1Notif.actor.role === 'user', JSON.stringify(v1Notif || {}).slice(0, 300));
+  check('api v1 notification has absolute urls', Boolean(v1Notif) && v1Notif.post.url.endsWith(`/home#post-${notifyPostId}`) && v1Notif.actor.profile_url.endsWith(`/profile.php?u=${ALICE}`) && v1Notif.actor.role === 'user' && v1Notif.actor.verified_badge === null, JSON.stringify(v1Notif || {}).slice(0, 300));
 
   const aliceLogin3 = await login(ALICE + '@example.com');
   check('alice can log in for the second post', aliceLogin3.status === 302, String(aliceLogin3.status));
@@ -514,7 +521,8 @@ async function main() {
       Boolean(v1AliceAsBobJson.user) &&
       v1AliceAsBobJson.user.followers === 1 &&
       v1AliceAsBobJson.user.following === 1 &&
-      v1AliceAsBobJson.user.is_following === true,
+      v1AliceAsBobJson.user.is_following === true &&
+      v1AliceAsBobJson.user.verified_badge === null,
     v1AliceAsBob.text.slice(0, 300)
   );
   const v1AliceGuest = JSON.parse((await req('/api/v1/users/' + ALICE)).text);
@@ -532,8 +540,8 @@ async function main() {
   const v1SearchCarol = JSON.parse((await req('/api/v1/search?q=' + encodeURIComponent(CAROL) + '&type=users')).text);
   const carolSearchUser = (v1SearchCarol.users || []).find((u) => u.username === CAROL);
   check(
-    'api v1 search users have follow fields',
-    Boolean(carolSearchUser) && carolSearchUser.followers === 0 && carolSearchUser.following === 0 && carolSearchUser.is_following === false,
+    'api v1 search users have follow fields and a verified_badge field',
+    Boolean(carolSearchUser) && carolSearchUser.followers === 0 && carolSearchUser.following === 0 && carolSearchUser.is_following === false && carolSearchUser.verified_badge === null,
     JSON.stringify(carolSearchUser || {}).slice(0, 240)
   );
 
@@ -664,7 +672,7 @@ async function main() {
   });
   const bobCommentV1Json = JSON.parse(bobCommentV1.text);
   const bobCommentV1Id = bobCommentV1Json.comment && bobCommentV1Json.comment.id;
-  check('bob can comment through api v1', bobCommentV1.status === 201 && bobCommentV1Id > 0 && bobCommentV1Json.comment.author.role === 'user', bobCommentV1.text.slice(0, 160));
+  check('bob can comment through api v1', bobCommentV1.status === 201 && bobCommentV1Id > 0 && bobCommentV1Json.comment.author.role === 'user' && bobCommentV1Json.comment.author.verified_badge === null, bobCommentV1.text.slice(0, 160));
 
   const afterBobComment = JSON.parse((await req('/api/notifications.php')).text);
   const commentNotif = (afterBobComment.notifications || []).find(

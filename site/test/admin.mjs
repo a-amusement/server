@@ -51,11 +51,21 @@ function userId(username) {
 const jar = new Map();
 const cookieHeader = () => [...jar.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
 
+async function localFetch(url, options) {
+  try {
+    return await fetch(url, options);
+  } catch (err) {
+    // wrangler dev can close an idle keep-alive socket while a D1 command runs.
+    if (err && err.cause && err.cause.code === 'EPIPE') return fetch(url, options);
+    throw err;
+  }
+}
+
 async function req(path, options = {}) {
   const headers = Object.assign({}, options.headers || {});
   const cookie = cookieHeader();
   if (cookie) headers.Cookie = cookie;
-  const res = await fetch(BASE + path, Object.assign({}, options, { headers, redirect: 'manual' }));
+  const res = await localFetch(BASE + path, Object.assign({}, options, { headers, redirect: 'manual' }));
   for (const sc of res.headers.getSetCookie()) {
     const pair = sc.split(';')[0];
     const eq = pair.indexOf('=');
@@ -70,7 +80,7 @@ async function req(path, options = {}) {
 async function reqWith(cookie, path, options = {}) {
   const headers = Object.assign({}, options.headers || {});
   if (cookie) headers.Cookie = cookie;
-  const res = await fetch(BASE + path, Object.assign({}, options, { headers, redirect: 'manual' }));
+  const res = await localFetch(BASE + path, Object.assign({}, options, { headers, redirect: 'manual' }));
   const text = await res.text();
   return { status: res.status, location: res.headers.get('Location'), text };
 }
@@ -178,12 +188,19 @@ async function main() {
   );
   const staffPostsApi = JSON.parse((await req('/api/v1/posts?username=alice&limit=1')).text);
   check(
-    'api v1 author has role and verified flag',
+    'api v1 author has role, verified flag and staff badge',
     Boolean(staffPostsApi.posts) &&
       staffPostsApi.posts.length > 0 &&
       staffPostsApi.posts[0].author.role === 'admin' &&
-      staffPostsApi.posts[0].author.verified === false,
+      staffPostsApi.posts[0].author.verified === false &&
+      staffPostsApi.posts[0].author.verified_badge === 'staff',
     JSON.stringify((staffPostsApi.posts && staffPostsApi.posts[0] && staffPostsApi.posts[0].author) || {}).slice(0, 240)
+  );
+  const aliceApiUser = JSON.parse((await req('/api/v1/users/alice')).text);
+  check(
+    'api v1 admin user has verified_badge staff',
+    Boolean(aliceApiUser.user) && aliceApiUser.user.verified === false && aliceApiUser.user.verified_badge === 'staff',
+    JSON.stringify(aliceApiUser.user || {}).slice(0, 240)
   );
 
   // Promote bob to moderator
@@ -221,6 +238,7 @@ async function main() {
   const bobApiUser = await req('/api/v1/users/bob');
   const bobApiUserJson = JSON.parse(bobApiUser.text);
   check('api v1 user has verified true', bobApiUser.status === 200 && Boolean(bobApiUserJson.user) && bobApiUserJson.user.verified === true, bobApiUser.text.slice(0, 240));
+  check('api v1 verified user has verified_badge verified', bobApiUser.status === 200 && Boolean(bobApiUserJson.user) && bobApiUserJson.user.verified_badge === 'verified', bobApiUser.text.slice(0, 240));
 
   // Verify alice too, so her posts and comments show the checkmark.
   const verifyAlice = await req('/admin.php', {
@@ -239,6 +257,7 @@ async function main() {
   const verifiedPostsApi = await req('/api/v1/posts?username=alice&limit=5');
   const verifiedPostsJson = JSON.parse(verifiedPostsApi.text);
   check('api v1 post author has verified true', verifiedPostsApi.status === 200 && Array.isArray(verifiedPostsJson.posts) && verifiedPostsJson.posts.length > 0 && verifiedPostsJson.posts.every((p) => p.author.verified === true), verifiedPostsApi.text.slice(0, 260));
+  check('api v1 admin post author has verified_badge staff', verifiedPostsApi.status === 200 && Array.isArray(verifiedPostsJson.posts) && verifiedPostsJson.posts.length > 0 && verifiedPostsJson.posts.every((p) => p.author.verified_badge === 'staff'), verifiedPostsApi.text.slice(0, 260));
 
   const badgePost = await makePost(csrf(verifyAlice.text), 'verified badge post');
   const badgePostId = JSON.parse(badgePost.text).post_id;
@@ -249,9 +268,19 @@ async function main() {
   });
   const badgeCommentJson = JSON.parse(badgeComment.text);
   check(
-    'new comment by an admin has verified true and role admin',
-    badgeComment.status === 200 && Boolean(badgeCommentJson.comment) && badgeCommentJson.comment.verified === true && badgeCommentJson.comment.role === 'admin',
+    'new comment by an admin has verified true, role admin and staff badge',
+    badgeComment.status === 200 &&
+      Boolean(badgeCommentJson.comment) &&
+      badgeCommentJson.comment.verified === true &&
+      badgeCommentJson.comment.role === 'admin' &&
+      badgeCommentJson.comment.verified_badge === 'staff',
     badgeComment.text.slice(0, 240)
+  );
+  const adminCommentList = JSON.parse((await req(`/api/comments.php?post_id=${badgePostId}`)).text);
+  check(
+    'web api comment list has verified_badge staff for an admin',
+    (adminCommentList.comments || []).some((c) => c.username === 'alice' && c.verified_badge === 'staff'),
+    JSON.stringify(adminCommentList.comments || []).slice(0, 240)
   );
   const badgePostPage = await req(`/post.php?id=${badgePostId}`);
   check(
@@ -276,6 +305,7 @@ async function main() {
   check('unverified profile has no checkmark', bobPlainProfile.status === 200 && !bobPlainProfile.text.includes('aria-label="Verified account"'), bobPlainProfile.text.slice(0, 200));
   const bobPlainApi = JSON.parse((await req('/api/v1/users/bob')).text);
   check('api v1 user has verified false', Boolean(bobPlainApi.user) && bobPlainApi.user.verified === false, JSON.stringify(bobPlainApi.user || {}).slice(0, 200));
+  check('api v1 unverified user has verified_badge null', Boolean(bobPlainApi.user) && bobPlainApi.user.verified_badge === null, JSON.stringify(bobPlainApi.user || {}).slice(0, 200));
 
   // Put alice back to unverified so the rest of the test sees plain accounts.
   const unverifyAlice = await req('/admin.php', {
@@ -294,6 +324,11 @@ async function main() {
   check(
     'api v1 admin keeps role admin with verified false',
     Boolean(aliceStaffApi.user) && aliceStaffApi.user.role === 'admin' && aliceStaffApi.user.verified === false,
+    JSON.stringify(aliceStaffApi.user || {}).slice(0, 240)
+  );
+  check(
+    'api v1 admin keeps verified_badge staff after unverify',
+    Boolean(aliceStaffApi.user) && aliceStaffApi.user.verified_badge === 'staff',
     JSON.stringify(aliceStaffApi.user || {}).slice(0, 240)
   );
 

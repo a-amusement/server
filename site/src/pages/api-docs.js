@@ -120,6 +120,7 @@ export function apiDocsPage(user, csrf, origin) {
         "display_name": "goodguy",
         "role": "user",
         "verified": false,
+        "verified_badge": null,
         "avatar_url": "/assets/img/default-avatar.svg",
         "profile_url": "${base}/profile.php?u=goodguy1080"
       },
@@ -152,6 +153,7 @@ export function apiDocsPage(user, csrf, origin) {
       "banner_url": null,
       "role": "user",
       "verified": false,
+      "verified_badge": null,
       "followers": 2,
       "following": 3,
       "is_following": false,
@@ -171,6 +173,7 @@ export function apiDocsPage(user, csrf, origin) {
         "display_name": "Alice",
         "role": "user",
         "verified": false,
+        "verified_badge": null,
         "avatar_url": "/assets/img/default-avatar.svg",
         "profile_url": "${base}/profile.php?u=alice"
       },
@@ -196,6 +199,20 @@ curl -X DELETE "${base}/api/v1/users/luma/follow" -H "Authorization: Bearer $AA_
 curl "${base}/api/v1/users/luma/following?limit=20"`)}
             <p>The answer holds a <code>users</code> list of user objects: <code>{"ok":true,"users":[...]}</code>. <code>limit</code> is 1 to 100 (default 20).</p>
             <p>Every user object, on these paths and on search, has <code>followers</code> and <code>following</code> counts. It also has <code>is_following</code>: <code>true</code> when the token's account follows that person. Without a token it is <code>false</code>.</p>
+        </div>
+
+        <div class="profile-card">
+            <h2>Verified checkmarks</h2>
+            <p>User objects, post authors, comment authors and notification actors have a <code>verified_badge</code> field. It tells you which checkmark to show next to the name:</p>
+            <table class="api-table">
+                <thead><tr><th>Value</th><th>Checkmark</th></tr></thead>
+                <tbody>
+                    <tr><td><code>"verified"</code></td><td>Blue checkmark. An admin gave the account the verified flag.</td></tr>
+                    <tr><td><code>"staff"</code></td><td>Purple staff badge. The account has the <code>admin</code> role.</td></tr>
+                    <tr><td><code>null</code></td><td>No checkmark.</td></tr>
+                </tbody>
+            </table>
+            <p><code>verified</code> is <code>true</code> when an admin gave the blue checkmark. Admins show the purple staff badge even when <code>verified</code> is <code>false</code>. <code>role</code> stays <code>admin</code>, <code>moderator</code> or <code>user</code>.</p>
         </div>
 
         <div class="profile-card">
@@ -245,6 +262,7 @@ curl "${base}/api/v1/users/luma/following?limit=20"`)}
         "display_name": "Luma",
         "role": "user",
         "verified": false,
+        "verified_badge": null,
         "avatar_url": "/assets/img/default-avatar.svg",
         "profile_url": "${base}/profile.php?u=luma"
       },
@@ -342,7 +360,7 @@ curl -X DELETE "${base}/api/v1/posts/682/repost" -H "Authorization: Bearer $AA_T
                 <li>Any origin may call the API. The site sends CORS headers, so browser apps work too.</li>
                 <li>Be gentle: the site is small. The limit is 60 requests a minute for each token or address.</li>
                 <li>Posts and comments follow the same rules as the site. Spam is removed.</li>
-                <li>Users, post authors, comment authors and notification actors have <code>role</code> and <code>verified</code> fields. <code>verified</code> is <code>true</code> when an admin gave the account a blue checkmark. Accounts with role <code>admin</code> show the purple staff badge. User objects also have <code>followers</code>, <code>following</code> and <code>is_following</code>.</li>
+                <li>Users, post authors, comment authors and notification actors have <code>role</code>, <code>verified</code> and <code>verified_badge</code> fields. <code>verified</code> is <code>true</code> when an admin gave the account a blue checkmark. <code>verified_badge</code> is <code>"verified"</code> for the blue checkmark, <code>"staff"</code> for the purple staff badge (all admins), or <code>null</code> for no checkmark. User objects also have <code>followers</code>, <code>following</code> and <code>is_following</code>.</li>
             </ul>
         </div>
 

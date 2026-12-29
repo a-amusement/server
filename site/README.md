@@ -77,6 +77,8 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
 - Follows: user objects include `followers`, `following` and `is_following`.
   `POST` and `DELETE /api/v1/users/{username}/follow` follow and unfollow. The lists are
   `GET /api/v1/users/{username}/followers` and `GET /api/v1/users/{username}/following`.
+- Verified checkmarks: user objects, post authors, comment authors and notification actors
+  include `verified_badge` (`verified`, `staff` or `null`).
 - Only the SHA-256 hash of a token is stored, in the `api_tokens` table.
 - Code: `src/api-v1.js`. CORS is open, so browser apps can call it.
 - Rate limit: 60 requests a minute for each token or client address, counted in the `api_rate`
@@ -126,10 +128,11 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
   flag. It has the class `verified-badge verified-badge-staff`.
 - The badge shows next to the name on the profile page, on post cards and quote posts, on
   comments, on search person cards, in the admin user table and in the home account card. The
-  public API adds `verified` and `role` to user objects, post authors, comment authors and
-  notification actors. The web comment and notification API also sends `role`.
-  Code: `verifiedBadge()` in `src/util.js`, browser copies in `assets/js/app.js`, styles in
-  `assets/css/main.css`.
+  public API adds `verified`, `verified_badge` and `role` to user objects, post authors, comment
+  authors and notification actors. `verified_badge` is `verified` for the blue checkmark, `staff`
+  for the purple staff badge, or `null` for no checkmark. The web comment and notification API
+  also sends `role` and `verified_badge`. Code: `verifiedBadge()` and `verifiedBadgeType()` in
+  `src/util.js`, browser copies in `assets/js/app.js`, styles in `assets/css/main.css`.
 
 ## Follows
 
