@@ -68,7 +68,7 @@ function withCookie(session, response) {
 
 async function currentUserRow(env, id) {
   return env.DB.prepare(
-    'SELECT id, username, email, display_name, bio, avatar_path, banner_path, role, status, status_reason, theme, created_at FROM users WHERE id = ?'
+    'SELECT id, username, email, display_name, bio, avatar_path, banner_path, verified, role, status, status_reason, theme, created_at FROM users WHERE id = ?'
   )
     .bind(id)
     .first();
@@ -457,7 +457,7 @@ async function handlePage(request, env, url, session) {
     const username = String(url.searchParams.get('u') || '').trim();
     if (username === '') return redirect('/');
     const profile = await env.DB.prepare(
-      'SELECT id, username, email, display_name, bio, avatar_path, banner_path, role, status, theme, created_at FROM users WHERE username = ?'
+      'SELECT id, username, email, display_name, bio, avatar_path, banner_path, verified, role, status, theme, created_at FROM users WHERE username = ?'
     )
       .bind(username)
       .first();
@@ -817,6 +817,20 @@ async function handlePage(request, env, url, session) {
               .run();
             message = 'Role updated.';
           }
+        } else if (action === 'set_verified') {
+          const targetId = Number(form.get('user_id') || 0);
+          const verified = String(form.get('verified') || '') === '1' ? 1 : 0;
+          const target = await env.DB.prepare('SELECT id, status FROM users WHERE id = ?').bind(targetId).first();
+          if (!target) {
+            error = 'User not found.';
+          } else if (target.status === 'terminated') {
+            error = 'A terminated account cannot be verified.';
+          } else {
+            await env.DB.prepare('UPDATE users SET verified = ?, updated_at = ? WHERE id = ?')
+              .bind(verified, nowIso(), targetId)
+              .run();
+            message = verified ? 'User verified.' : 'Verification removed.';
+          }
         } else if (action === 'delete_post') {
           const postId = Number(form.get('post_id') || 0);
           if (postId > 0) {
@@ -978,7 +992,7 @@ async function handlePage(request, env, url, session) {
     let cards = [];
     if (isAdminUser) {
       users = await env.DB.prepare(
-        'SELECT id, username, display_name, email, role, status, status_reason, created_at FROM users ORDER BY created_at ASC'
+        'SELECT id, username, display_name, email, role, verified, status, status_reason, created_at FROM users ORDER BY created_at ASC'
       ).all();
       appeals = await env.DB.prepare(
         `SELECT a.id, a.message, a.created_at, a.user_id, u.username, u.status_reason

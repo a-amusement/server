@@ -39,7 +39,7 @@ to skip the import.
 ## Tests
 
     node test/e2e.mjs      # pages, posts, post pages, uploads, likes, comments, theme, settings, banners, paging
-    node test/admin.mjs    # admin roles, moderation, appeals and the signup switch (local database only)
+    node test/admin.mjs    # admin roles, verification, moderation, appeals and the signup switch (local database only)
 
 `e2e.mjs` works against any copy of the app:
 
@@ -113,6 +113,16 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
   is possible 24 hours later.
 - Admins see open appeals in `/admin.php`. Accept restores the account to `active` and clears the
   reason. Deny closes the appeal and keeps the account terminated.
+
+## Verified accounts
+
+- An admin can give an account a blue checkmark with Verify in the Users table on `/admin.php`.
+  The flag lives in `users.verified` (0 or 1). Unverify clears it. Moderators cannot change it.
+  Terminated accounts cannot be verified.
+- The checkmark shows next to the name on the profile page, on post cards and quote posts, on
+  comments, on search person cards and in the home account card. The public API adds `verified`
+  to user objects and author objects. Code: `verifiedBadge()` in `src/util.js`, styles in
+  `assets/css/main.css`.
 
 ## Trends and landing cards
 

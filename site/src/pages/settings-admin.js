@@ -1,7 +1,7 @@
 // Settings and admin pages, copied from settings.php and admin.php.
 
 import { pageStart, pageEnd, appHeader } from '../layout.js';
-import { e, nl2br, timeAgo, shorten, bannerUrl } from '../util.js';
+import { e, nl2br, timeAgo, shorten, bannerUrl, verifiedBadge } from '../util.js';
 import { csrfField } from '../auth.js';
 
 export function settingsPage(
@@ -230,7 +230,7 @@ export function adminPage(
       }
       return `<tr>
                             <td>
-                                <strong>@${e(row.username)}</strong>
+                                <strong>@${e(row.username)}</strong>${verifiedBadge(row)}
                                 ${row.display_name ? `<span class="muted"> · ${e(row.display_name)}</span>` : ''}${badge}
                             </td>
                             <td>${e(row.email)}</td>
@@ -244,6 +244,17 @@ export function adminPage(
                                     </select>
                                     <button type="submit" class="btn btn-ghost btn-sm">Save</button>
                                 </form>
+                                ${
+                                  status !== 'terminated'
+                                    ? `<form method="post" class="inline-form admin-verify-form">
+                                    ${csrfField(csrf)}
+                                    <input type="hidden" name="action" value="set_verified">
+                                    <input type="hidden" name="user_id" value="${Number(row.id)}">
+                                    <input type="hidden" name="verified" value="${Number(row.verified) ? '0' : '1'}">
+                                    <button type="submit" class="btn btn-ghost btn-sm">${Number(row.verified) ? 'Unverify' : 'Verify'}</button>
+                                </form>`
+                                    : ''
+                                }
                             </td>
                             <td>
                                 <div class="admin-user-actions">
@@ -386,7 +397,7 @@ export function adminPage(
     ? `
         <div class="profile-card">
             <h2>Users</h2>
-            <p class="muted">Suspend stops a user from signing in. Terminate closes the account and deletes its posts, comments, likes and tokens. The reason shows on the terminated screen.</p>
+            <p class="muted">Verify gives an account a blue checkmark. Suspend stops a user from signing in. Terminate closes the account and deletes its posts, comments, likes and tokens. The reason shows on the terminated screen.</p>
             <div class="admin-table-wrap">
                 <table class="admin-table">
                     <thead>

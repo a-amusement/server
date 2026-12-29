@@ -106,7 +106,7 @@ export async function listNotifications(env, userId, { after = 0, limit = 20 } =
   const params = [Number(userId)];
   let sql = `
     SELECT n.id, n.post_id, n.comment_id, n.kind, n.read_at, n.created_at,
-           a.username, a.display_name, a.avatar_path,
+           a.username, a.display_name, a.avatar_path, a.verified,
            p.content, p.image_path, p.created_at AS post_created_at,
            c.content AS comment_content
     FROM notifications n

@@ -1027,6 +1027,25 @@ html[data-scheme="dark"] .theme-icon-dark {
   background: var(--accent);
 }
 
+.verified-badge {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: -0.2em;
+  margin-left: 0.25rem;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.verified-badge svg {
+  display: block;
+  width: 1.05em;
+  height: 1.05em;
+}
+
+.user-card-name .verified-badge {
+  margin-left: 0;
+}
+
 .theme-picker {
   display: flex;
   gap: 0.5rem;
@@ -1101,6 +1120,10 @@ html[data-scheme="dark"] .theme-icon-dark {
 /* Admin */
 .admin-table-wrap {
   overflow-x: auto;
+}
+
+.admin-verify-form {
+  margin-top: 0.35rem;
 }
 
 .admin-table {

@@ -25,7 +25,7 @@ export async function searchUsers(env, query, limit = 20) {
   const pattern = `%${escapeLike(query)}%`;
   const prefix = `${escapeLike(query)}%`;
   const { results } = await env.DB.prepare(
-    `SELECT id, username, display_name, bio, avatar_path, role, created_at
+    `SELECT id, username, display_name, bio, avatar_path, role, verified, created_at
      FROM users
      WHERE status <> 'terminated'
        AND (lower(username) LIKE lower(?) ESCAPE '!'
@@ -50,6 +50,7 @@ export async function searchUsers(env, query, limit = 20) {
     bio: row.bio,
     avatar_path: row.avatar_path,
     role: row.role,
+    verified: Boolean(Number(row.verified)),
     created_at: row.created_at,
   }));
 }
@@ -89,7 +90,7 @@ export async function searchPosts(
   const sql = `
     SELECT p.id, p.user_id, p.content, p.image_path, p.created_at, p.updated_at,
            p.repost_of_id, p.quote_post_id,
-           u.username, u.display_name, u.avatar_path, u.role,
+           u.username, u.display_name, u.avatar_path, u.role, u.verified,
            (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes,
            (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments,
            (SELECT COUNT(*) FROM posts rp WHERE rp.repost_of_id = p.id) AS reposts

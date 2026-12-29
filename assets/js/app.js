@@ -32,6 +32,8 @@
     return '<img src="' + escapeHtml(url) + '" alt="" class="avatar">';
   }
 
+  const VERIFIED_BADGE = '<span class="verified-badge" role="img" aria-label="Verified account" title="Verified account"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path fill="#1d9bf0" d="M12 1.6 14.9 4l3.7-.2 1 3.6 3.1 2-1.4 3.4 1.4 3.4-3.1 2-1 3.6-3.7-.2L12 22.4 9.1 20l-3.7.2-1-3.6-3.1-2 1.4-3.4-1.4-3.4 3.1-2 1-3.6 3.7.2L12 1.6z"/><path fill="#fff" d="m10.7 15.6-3.3-3.3 1.5-1.5 1.8 1.8 4.4-4.4 1.5 1.5-5.9 5.9z"/></svg></span>';
+
   function renderComment(comment) {
     const el = document.createElement('div');
     el.className = 'comment-item';
@@ -48,7 +50,7 @@
     el.innerHTML = `
       ${avatarHtml(comment.avatar_url)}
       <div class="comment-body">
-        <strong>${escapeHtml(comment.display_name || comment.username)}</strong>
+        <strong>${escapeHtml(comment.display_name || comment.username)}</strong>${comment.verified ? VERIFIED_BADGE : ''}
         <span class="muted">@${escapeHtml(comment.username)} · ${escapeHtml(comment.time_ago)}</span>
         <p>${escapeHtml(comment.content).replace(/\n/g, '<br>')}</p>
         ${actions ? '<div class="comment-actions">' + actions + '</div>' : ''}
@@ -174,7 +176,7 @@
           return `<a class="notif-item${n.read ? '' : ' unread'}" href="${href}" data-notif-id="${Number(n.id)}">
         ${avatarHtml(n.actor.avatar_url)}
         <span class="notif-item-body">
-            <span class="notif-item-meta"><strong>${escapeHtml(name)}</strong> · ${escapeHtml(n.time_ago || '')}</span>
+            <span class="notif-item-meta"><strong>${escapeHtml(name)}</strong>${n.actor.verified ? VERIFIED_BADGE : ''} · ${escapeHtml(n.time_ago || '')}</span>
             <span class="notif-item-text">${escapeHtml(text.length > 90 ? text.slice(0, 90) + '…' : text)}</span>
         </span>
       </a>`;

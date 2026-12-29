@@ -133,6 +133,7 @@ async function main() {
   const aliceId = await ensureAccount('alice', 'alice@example.com');
   await ensureAccount('bob', 'bob@example.com');
   sql("UPDATE users SET role = 'admin' WHERE username = 'alice'");
+  sql("UPDATE users SET verified = 0 WHERE username IN ('alice', 'bob')");
 
   const loggedIn = await login('alice@example.com');
   check('admin can log in', loggedIn.status === 302 && loggedIn.location === '/home', `${loggedIn.status}`);
@@ -166,6 +167,77 @@ async function main() {
   });
   check('role can be changed', promoted.status === 200 && promoted.text.includes('Role updated.'), promoted.text.slice(0, 160));
   check('bob is shown as moderator', userRow(promoted.text, 'bob').includes('<option value="moderator" selected>moderator</option>'));
+
+  // --- Verified accounts ---
+  check('admin page has verify buttons', promoted.text.includes('name="action" value="set_verified"') && userRow(promoted.text, 'bob').includes('>Verify<'), userRow(promoted.text, 'bob').slice(0, 260));
+
+  const verifyBob = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'set_verified', user_id: String(bobId), verified: '1', _csrf: token }).toString(),
+  });
+  check('admin can verify a user', verifyBob.status === 200 && verifyBob.text.includes('User verified.'), verifyBob.text.slice(0, 160));
+  const bobRowVerified = userRow(verifyBob.text, 'bob');
+  check('verified user row has the blue checkmark', bobRowVerified.includes('class="verified-badge"') && bobRowVerified.includes('>Unverify<'), bobRowVerified.slice(0, 300));
+  check('verified flag is saved', (sqlOne(`SELECT verified FROM users WHERE id = ${bobId}`) || {}).verified === 1);
+
+  const bobVerifiedProfile = await req('/profile.php?u=bob');
+  check('verified profile shows the checkmark', bobVerifiedProfile.status === 200 && bobVerifiedProfile.text.includes('aria-label="Verified account"'), bobVerifiedProfile.text.slice(0, 200));
+  const bobGuestProfile = await reqWith('', '/profile.php?u=bob');
+  check('guest sees the checkmark on a verified profile', bobGuestProfile.status === 200 && bobGuestProfile.text.includes('aria-label="Verified account"'), bobGuestProfile.text.slice(0, 200));
+  const bobVerifiedSearch = await reqWith('', '/search?q=bob&tab=people');
+  check('search person card shows the checkmark', bobVerifiedSearch.status === 200 && bobVerifiedSearch.text.includes('aria-label="Verified account"'), bobVerifiedSearch.text.slice(0, 200));
+  const bobApiUser = await req('/api/v1/users/bob');
+  const bobApiUserJson = JSON.parse(bobApiUser.text);
+  check('api v1 user has verified true', bobApiUser.status === 200 && Boolean(bobApiUserJson.user) && bobApiUserJson.user.verified === true, bobApiUser.text.slice(0, 240));
+
+  // Verify alice too, so her posts and comments show the checkmark.
+  const verifyAlice = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'set_verified', user_id: String(aliceId), verified: '1', _csrf: csrf(verifyBob.text) }).toString(),
+  });
+  check('admin can verify himself', verifyAlice.status === 200 && verifyAlice.text.includes('User verified.'), verifyAlice.text.slice(0, 160));
+  const verifiedFeed = await req('/api/feed.php?user=alice');
+  const verifiedFeedHtml = JSON.parse(verifiedFeed.text).html || '';
+  check('verified author post card has the checkmark', verifiedFeedHtml.includes('class="verified-badge"'), verifiedFeedHtml.slice(0, 260));
+  const verifiedPostsApi = await req('/api/v1/posts?username=alice&limit=5');
+  const verifiedPostsJson = JSON.parse(verifiedPostsApi.text);
+  check('api v1 post author has verified true', verifiedPostsApi.status === 200 && Array.isArray(verifiedPostsJson.posts) && verifiedPostsJson.posts.length > 0 && verifiedPostsJson.posts.every((p) => p.author.verified === true), verifiedPostsApi.text.slice(0, 260));
+
+  const badgePost = await makePost(csrf(verifyAlice.text), 'verified badge post');
+  const badgePostId = JSON.parse(badgePost.text).post_id;
+  const badgeComment = await req('/api/comments.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf(verifyAlice.text) },
+    body: JSON.stringify({ post_id: badgePostId, content: 'verified badge comment' }),
+  });
+  const badgeCommentJson = JSON.parse(badgeComment.text);
+  check('new comment by a verified user has verified true', badgeComment.status === 200 && Boolean(badgeCommentJson.comment) && badgeCommentJson.comment.verified === true, badgeComment.text.slice(0, 240));
+  const badgePostPage = await req(`/post.php?id=${badgePostId}`);
+  check('verified comment shows the checkmark on the post page', badgePostPage.status === 200 && badgePostPage.text.includes('verified badge comment') && badgePostPage.text.includes('class="verified-badge"'), badgePostPage.text.slice(0, 240));
+
+  const unverifyBob = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'set_verified', user_id: String(bobId), verified: '0', _csrf: csrf(verifyAlice.text) }).toString(),
+  });
+  check('admin can remove verification', unverifyBob.status === 200 && unverifyBob.text.includes('Verification removed.'), unverifyBob.text.slice(0, 160));
+  const bobRowPlain = userRow(unverifyBob.text, 'bob');
+  check('unverified row has no checkmark', !bobRowPlain.includes('verified-badge') && bobRowPlain.includes('>Verify<'), bobRowPlain.slice(0, 300));
+  check('verified flag is cleared', (sqlOne(`SELECT verified FROM users WHERE id = ${bobId}`) || {}).verified === 0);
+  const bobPlainProfile = await req('/profile.php?u=bob');
+  check('unverified profile has no checkmark', bobPlainProfile.status === 200 && !bobPlainProfile.text.includes('aria-label="Verified account"'), bobPlainProfile.text.slice(0, 200));
+  const bobPlainApi = JSON.parse((await req('/api/v1/users/bob')).text);
+  check('api v1 user has verified false', Boolean(bobPlainApi.user) && bobPlainApi.user.verified === false, JSON.stringify(bobPlainApi.user || {}).slice(0, 200));
+
+  // Put alice back to unverified so the rest of the test sees plain accounts.
+  const unverifyAlice = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'set_verified', user_id: String(aliceId), verified: '0', _csrf: csrf(unverifyBob.text) }).toString(),
+  });
+  check('verification can be removed from the admin himself', unverifyAlice.status === 200 && unverifyAlice.text.includes('Verification removed.'), unverifyAlice.text.slice(0, 160));
 
   // Admin deletes a post from the admin page
   const postId = postFormId(promoted.text, 'admin delete target post');
@@ -373,7 +445,7 @@ async function main() {
   // --- Moderator signup switch ---
   const modPage = await req('/admin.php');
   check('moderator can open the admin page', modPage.status === 200 && modPage.text.includes('id="signups"'), `${modPage.status} ${modPage.text.slice(0, 160)}`);
-  check('moderator page hides admin-only parts', !modPage.text.includes('id="cards"') && !modPage.text.includes('name="set_role"'), modPage.text.slice(0, 160));
+  check('moderator page hides admin-only parts', !modPage.text.includes('id="cards"') && !modPage.text.includes('name="set_role"') && !modPage.text.includes('name="set_verified"'), modPage.text.slice(0, 160));
 
   const closedRes = await req('/admin.php', {
     method: 'POST',
@@ -402,6 +474,14 @@ async function main() {
   check('moderator cannot change roles', modAdminAction.status === 403 && modAdminAction.text.includes('Only admins can do that.'), `${modAdminAction.status} ${modAdminAction.text.slice(0, 160)}`);
   const bobRoleRow = sqlOne(`SELECT role FROM users WHERE id = ${bobId}`);
   check('moderator role is unchanged', bobRoleRow && bobRoleRow.role === 'moderator', JSON.stringify(bobRoleRow));
+
+  const modVerifyAction = await req('/admin.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ action: 'set_verified', user_id: String(bobId), verified: '1', _csrf: csrf(modAdminAction.text) }).toString(),
+  });
+  check('moderator cannot verify accounts', modVerifyAction.status === 403 && modVerifyAction.text.includes('Only admins can do that.'), `${modVerifyAction.status} ${modVerifyAction.text.slice(0, 160)}`);
+  check('moderator cannot verify himself', (sqlOne(`SELECT verified FROM users WHERE id = ${bobId}`) || {}).verified === 0);
 
   await login('alice@example.com');
   const signupAdminPage = await req('/admin.php');

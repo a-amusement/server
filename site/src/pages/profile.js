@@ -1,7 +1,7 @@
 // Profile page, copied from profile.php.
 
 import { pageStart, pageEnd, appHeader } from '../layout.js';
-import { e, nl2br, avatarHtml, bannerUrl } from '../util.js';
+import { e, nl2br, avatarHtml, bannerUrl, verifiedBadge } from '../util.js';
 import { renderPostCard } from '../feed.js';
 import { renderTrendsCard } from '../trends.js';
 
@@ -34,7 +34,7 @@ export function profilePage(viewer, csrf, profile, page, trends = []) {
                 ${isOwn ? '<a href="/settings.php" class="btn btn-ghost btn-sm">Edit profile</a>' : ''}
             </div>
             <div class="profile-identity">
-                <h1>${e(name)}</h1>
+                <h1>${e(name)}${verifiedBadge(profile)}</h1>
                 <p class="muted">@${e(profile.username)}</p>
                 ${profile.role !== 'user' ? `<span class="role-badge ${e(profile.role)}">${e(profile.role)}</span>` : ''}
             </div>

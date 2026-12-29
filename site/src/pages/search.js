@@ -1,7 +1,7 @@
 // Search page: people cards and post cards, with tabs like Twitter.
 
 import { pageStart, pageEnd, appHeader } from '../layout.js';
-import { e, avatarHtml } from '../util.js';
+import { e, avatarHtml, verifiedBadge } from '../util.js';
 import { renderPostCard } from '../feed.js';
 import { renderTrendsCard, trendRowsHtml } from '../trends.js';
 
@@ -24,7 +24,7 @@ function userCard(user) {
     </a>
     <div class="user-card-body">
         <a href="/profile.php?u=${e(user.username)}" class="user-card-name">
-            <strong>${e(name)}</strong>
+            <strong>${e(name)}</strong>${verifiedBadge(user)}
             <span class="muted">@${e(user.username)}</span>
         </a>
         ${user.bio ? `<p class="user-card-bio">${e(user.bio)}</p>` : ''}

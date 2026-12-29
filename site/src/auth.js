@@ -98,7 +98,7 @@ export async function loadSession(request, env, url) {
       session.csrf = row.csrf;
       if (row.user_id) {
         const user = await env.DB.prepare(
-          'SELECT id, username, email, display_name, bio, avatar_path, banner_path, role, status, status_reason, theme, created_at FROM users WHERE id = ?'
+          'SELECT id, username, email, display_name, bio, avatar_path, banner_path, verified, role, status, status_reason, theme, created_at FROM users WHERE id = ?'
         )
           .bind(row.user_id)
           .first();

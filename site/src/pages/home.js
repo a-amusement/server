@@ -1,7 +1,7 @@
 // Feed page, copied from home.php.
 
 import { pageStart, pageEnd, appHeader } from '../layout.js';
-import { e, avatarHtml } from '../util.js';
+import { e, avatarHtml, verifiedBadge } from '../util.js';
 import { renderPostCard, renderEmbeddedPost } from '../feed.js';
 import { renderTrendsCard } from '../trends.js';
 
@@ -27,7 +27,7 @@ export function homePage(user, csrf, page, feedError = '', trends = [], quotePos
             <div class="account-head">
                 ${avatarHtml(user)}
                 <div class="account-meta">
-                    <strong>${e(displayName)}</strong>
+                    <strong>${e(displayName)}</strong>${verifiedBadge(user)}
                     <span class="muted">@${e(user.username)}</span>
                 </div>
             </div>

@@ -14,6 +14,7 @@ const SCHEMA = [
     bio TEXT NOT NULL DEFAULT '',
     avatar_path TEXT NOT NULL DEFAULT '',
     banner_path TEXT NOT NULL DEFAULT '',
+    verified INTEGER NOT NULL DEFAULT 0,
     role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'moderator', 'admin')),
     status TEXT NOT NULL DEFAULT 'active',
     status_reason TEXT NOT NULL DEFAULT '',
@@ -165,7 +166,7 @@ async function ensureCards(env) {
   await env.DB.batch(statements);
 }
 
-// Older databases have no users.status, status_reason or banner_path column yet. Add them once.
+// Older databases have no users.status, status_reason, banner_path or verified column yet. Add them once.
 async function ensureUserColumns(env) {
   const { results } = await env.DB.prepare('PRAGMA table_info(users)').all();
   const names = new Set((results || []).map((col) => col.name));
@@ -173,6 +174,7 @@ async function ensureUserColumns(env) {
   if (!names.has('status')) missing.push("status TEXT NOT NULL DEFAULT 'active'");
   if (!names.has('status_reason')) missing.push("status_reason TEXT NOT NULL DEFAULT ''");
   if (!names.has('banner_path')) missing.push("banner_path TEXT NOT NULL DEFAULT ''");
+  if (!names.has('verified')) missing.push('verified INTEGER NOT NULL DEFAULT 0');
   for (const column of missing) {
     try {
       await env.DB.prepare(`ALTER TABLE users ADD COLUMN ${column}`).run();

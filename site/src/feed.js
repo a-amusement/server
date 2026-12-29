@@ -1,6 +1,6 @@
 // Feed queries and the post card markup, the same behaviour as the PHP version.
 
-import { e, nl2br, timeAgo, avatarHtml, postImageUrl, nowIso } from './util.js';
+import { e, nl2br, timeAgo, avatarHtml, postImageUrl, nowIso, verifiedBadge } from './util.js';
 import { isModerator } from './auth.js';
 import { linkifyContent } from './trends.js';
 
@@ -55,7 +55,7 @@ async function fetchRowsByIds(env, ids, viewerId = null) {
   const { results } = await env.DB.prepare(
     `SELECT p.id, p.user_id, p.content, p.image_path, p.created_at, p.updated_at,
             p.repost_of_id, p.quote_post_id,
-            u.username, u.display_name, u.avatar_path, u.role,
+            u.username, u.display_name, u.avatar_path, u.role, u.verified,
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes,
             (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments,
             (SELECT COUNT(*) FROM posts rp WHERE rp.repost_of_id = p.id) AS reposts
@@ -137,7 +137,7 @@ export async function fetchPostById(env, postId, viewerId = null) {
 // Comments of one post, oldest first, with the actions this viewer can use.
 export async function fetchPostComments(env, postId, viewer = null) {
   const { results } = await env.DB.prepare(
-    `SELECT c.id, c.user_id, c.content, c.created_at, u.username, u.display_name, u.avatar_path
+    `SELECT c.id, c.user_id, c.content, c.created_at, u.username, u.display_name, u.avatar_path, u.verified
      FROM comments c
      JOIN users u ON u.id = c.user_id
      WHERE c.post_id = ?
@@ -152,6 +152,7 @@ export async function fetchPostComments(env, postId, viewer = null) {
     display_name: row.display_name,
     content: row.content,
     avatar_path: row.avatar_path,
+    verified: Boolean(Number(row.verified)),
     time_ago: timeAgo(row.created_at),
     can_delete: Boolean(viewer && (Number(viewer.id) === Number(row.user_id) || isModerator(viewer))),
     can_report: Boolean(viewer && Number(viewer.id) !== Number(row.user_id)),
@@ -205,7 +206,7 @@ export async function fetchPosts(env, { limit = FEED_PAGE_SIZE, beforeCreatedAt 
   let sql = `
     SELECT p.id, p.user_id, p.content, p.image_path, p.created_at, p.updated_at,
            p.repost_of_id, p.quote_post_id,
-           u.username, u.display_name, u.avatar_path, u.role,
+           u.username, u.display_name, u.avatar_path, u.role, u.verified,
            (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes,
            (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments,
            (SELECT COUNT(*) FROM posts rp WHERE rp.repost_of_id = p.id) AS reposts
@@ -262,7 +263,7 @@ export function renderEmbeddedPost(post, depth = 0) {
   return `<div class="quote-card" data-quote-id="${Number(post.id)}">
         <div class="quote-head">
             ${avatarHtml({ avatar_path: post.avatar_path || '' }, 'avatar quote-avatar')}
-            <strong>${e(name)}</strong>
+            <strong>${e(name)}</strong>${verifiedBadge(post)}
             <span class="handle">@${e(post.username)} · <a class="post-time-link" href="/post.php?id=${Number(post.id)}"><time datetime="${e(post.created_at)}">${e(timeAgo(post.created_at))}</time></a></span>
         </div>
         ${post.content ? `<p class="quote-content">${linkifyContent(post.content)}</p>` : ''}
@@ -291,7 +292,7 @@ export function renderCommentItem(comment) {
   return `<div class="comment-item">
         ${avatarHtml({ avatar_path: comment.avatar_path || '' })}
         <div class="comment-body">
-            <strong>${e(name)}</strong>
+            <strong>${e(name)}</strong>${verifiedBadge(comment)}
             <span class="muted">@${e(comment.username)} · ${e(comment.time_ago)}</span>
             <p>${nl2br(comment.content)}</p>
             ${actions.length ? `<div class="comment-actions">${actions.join('')}</div>` : ''}
@@ -321,7 +322,7 @@ export function renderPostCard(post, viewer, { openComments = false, comments = 
       reposter
         ? `<div class="repost-note"><a href="/profile.php?u=${e(reposter.username)}">${REPOST_ICON}<span><strong>${e(
             reposter.display_name || reposter.username
-          )}</strong> reposted</span></a></div>`
+          )}</strong>${verifiedBadge(reposter)} reposted</span></a></div>`
         : ''
     }
     <header class="post-header">
@@ -330,7 +331,7 @@ export function renderPostCard(post, viewer, { openComments = false, comments = 
                 ${avatarHtml({ avatar_path: source.avatar_path || '' })}
             </a>
             <span class="author-meta">
-                <a href="/profile.php?u=${e(source.username)}" class="post-author-name"><strong>${e(name)}</strong></a>
+                <a href="/profile.php?u=${e(source.username)}" class="post-author-name"><strong>${e(name)}</strong>${verifiedBadge(source)}</a>
                 <span class="handle">@${e(source.username)} · <a class="post-time-link" href="/post.php?id=${id}"><time datetime="${e(source.created_at)}">${e(
                   timeAgo(source.created_at)
                 )}</time></a></span>

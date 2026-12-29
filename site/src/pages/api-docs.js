@@ -114,6 +114,7 @@ export function apiDocsPage(user, csrf, origin) {
       "author": {
         "username": "goodguy1080",
         "display_name": "goodguy",
+        "verified": false,
         "avatar_url": "/assets/img/default-avatar.svg",
         "profile_url": "${base}/profile.php?u=goodguy1080"
       },
@@ -145,6 +146,7 @@ export function apiDocsPage(user, csrf, origin) {
       "avatar_url": "/assets/img/default-avatar.svg",
       "banner_url": null,
       "role": "user",
+      "verified": false,
       "created_at": "2026-12-13T11:58:51.293Z",
       "profile_url": "${base}/profile.php?u=alice"
     }
@@ -159,6 +161,7 @@ export function apiDocsPage(user, csrf, origin) {
       "author": {
         "username": "alice",
         "display_name": "Alice",
+        "verified": false,
         "avatar_url": "/assets/img/default-avatar.svg",
         "profile_url": "${base}/profile.php?u=alice"
       },
@@ -219,6 +222,7 @@ export function apiDocsPage(user, csrf, origin) {
       "actor": {
         "username": "luma",
         "display_name": "Luma",
+        "verified": false,
         "avatar_url": "/assets/img/default-avatar.svg",
         "profile_url": "${base}/profile.php?u=luma"
       },
@@ -316,6 +320,7 @@ curl -X DELETE "${base}/api/v1/posts/682/repost" -H "Authorization: Bearer $AA_T
                 <li>Any origin may call the API. The site sends CORS headers, so browser apps work too.</li>
                 <li>Be gentle: the site is small. The limit is 60 requests a minute for each token or address.</li>
                 <li>Posts and comments follow the same rules as the site. Spam is removed.</li>
+                <li>Users, post authors, comment authors and notification actors have a <code>verified</code> field. It is <code>true</code> when an admin gave the account a blue checkmark.</li>
             </ul>
         </div>
 

@@ -124,6 +124,7 @@ async function commentsApi(request, env, url, session) {
         id: Number(row.id),
         username: session.user.username,
         display_name: session.user.display_name,
+        verified: Boolean(Number(session.user.verified)),
         content,
         avatar_url: avatarUrl(session.user),
         time_ago: timeAgo(row.created_at),
@@ -139,7 +140,7 @@ async function commentsApi(request, env, url, session) {
   if (!postId) return json({ ok: true, comments: [] });
 
   const { results } = await env.DB.prepare(
-    `SELECT c.id, c.user_id, c.content, c.created_at, u.username, u.display_name, u.avatar_path
+    `SELECT c.id, c.user_id, c.content, c.created_at, u.username, u.display_name, u.avatar_path, u.verified
      FROM comments c
      JOIN users u ON u.id = c.user_id
      WHERE c.post_id = ?
@@ -155,6 +156,7 @@ async function commentsApi(request, env, url, session) {
       id: Number(row.id),
       username: row.username,
       display_name: row.display_name,
+      verified: Boolean(Number(row.verified)),
       content: row.content,
       avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
       time_ago: timeAgo(row.created_at),
@@ -432,6 +434,7 @@ async function notificationsApi(request, env, url, session) {
             actor: {
               username: row.username,
               display_name: row.display_name || row.username,
+              verified: Boolean(Number(row.verified)),
               avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
               profile_url: `/profile.php?u=${encodeURIComponent(row.username)}`,
             },

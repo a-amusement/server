@@ -65,7 +65,7 @@ export async function userForToken(env, request) {
   const hash = await hashToken(token);
   const row = await env.DB.prepare(
     `SELECT t.id AS token_id, t.last_used_at, u.id, u.username, u.email, u.display_name, u.bio,
-            u.avatar_path, u.banner_path, u.role, u.created_at
+            u.avatar_path, u.banner_path, u.role, u.verified, u.created_at
      FROM api_tokens t
      JOIN users u ON u.id = t.user_id
      WHERE t.token_hash = ? AND u.status = 'active'`
@@ -83,6 +83,7 @@ export async function userForToken(env, request) {
     avatar_path: row.avatar_path,
     banner_path: row.banner_path,
     role: row.role,
+    verified: Boolean(Number(row.verified)),
     created_at: row.created_at,
   };
 
@@ -105,6 +106,7 @@ function publicUser(user, base, extra = {}) {
     avatar_url: avatarUrl(user),
     banner_url: user.banner_path ? bannerUrl(user) : null,
     role: user.role,
+    verified: Boolean(Number(user.verified)),
     created_at: user.created_at,
     profile_url: `${base}/profile.php?u=${encodeURIComponent(user.username)}`,
     ...extra,
@@ -118,6 +120,7 @@ function publicPost(post, base, depth = 0) {
       reposted_by: {
         username: post.username,
         display_name: post.display_name || post.username,
+        verified: Boolean(Number(post.verified)),
         avatar_url: avatarUrl({ avatar_path: post.avatar_path }),
         profile_url: `${base}/profile.php?u=${encodeURIComponent(post.username)}`,
       },
@@ -133,6 +136,7 @@ function publicPost(post, base, depth = 0) {
     author: {
       username: post.username,
       display_name: post.display_name || post.username,
+      verified: Boolean(Number(post.verified)),
       avatar_url: avatarUrl({ avatar_path: post.avatar_path }),
       profile_url: `${base}/profile.php?u=${encodeURIComponent(post.username)}`,
     },
@@ -169,7 +173,7 @@ async function findPost(env, postId, viewerId = null) {
   const row = await env.DB.prepare(
     `SELECT p.id, p.user_id, p.content, p.image_path, p.created_at, p.updated_at,
             p.repost_of_id, p.quote_post_id,
-            u.username, u.display_name, u.avatar_path,
+            u.username, u.display_name, u.avatar_path, u.verified,
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes,
             (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments,
             (SELECT COUNT(*) FROM posts rp WHERE rp.repost_of_id = p.id) AS reposts
@@ -222,7 +226,7 @@ function decodeCursor(value) {
 
 async function userByName(env, username) {
   return env.DB.prepare(
-    "SELECT id, username, display_name, bio, avatar_path, banner_path, role, created_at FROM users WHERE lower(username) = lower(?) AND status <> 'terminated'"
+    "SELECT id, username, display_name, bio, avatar_path, banner_path, role, verified, created_at FROM users WHERE lower(username) = lower(?) AND status <> 'terminated'"
   )
     .bind(username)
     .first();
@@ -595,7 +599,7 @@ async function routeApiV1(request, env, url, who) {
     if (parts.length === 3 && parts[2] === 'comments') {
       if (method === 'GET') {
         const { results } = await env.DB.prepare(
-          `SELECT c.id, c.content, c.created_at, u.username, u.display_name, u.avatar_path
+          `SELECT c.id, c.content, c.created_at, u.username, u.display_name, u.avatar_path, u.verified
            FROM comments c JOIN users u ON u.id = c.user_id
            WHERE c.post_id = ? ORDER BY c.created_at ASC`
         )
@@ -610,6 +614,7 @@ async function routeApiV1(request, env, url, who) {
             author: {
               username: row.username,
               display_name: row.display_name || row.username,
+              verified: Boolean(Number(row.verified)),
               avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
               profile_url: `${base}/profile.php?u=${encodeURIComponent(row.username)}`,
             },
@@ -642,6 +647,7 @@ async function routeApiV1(request, env, url, who) {
               author: {
                 username: who.user.username,
                 display_name: who.user.display_name || who.user.username,
+                verified: Boolean(Number(who.user.verified)),
                 avatar_url: avatarUrl(who.user),
                 profile_url: `${base}/profile.php?u=${encodeURIComponent(who.user.username)}`,
               },
@@ -682,6 +688,7 @@ async function routeApiV1(request, env, url, who) {
           actor: {
             username: row.username,
             display_name: row.display_name || row.username,
+            verified: Boolean(Number(row.verified)),
             avatar_url: avatarUrl({ avatar_path: row.avatar_path }),
             profile_url: `${base}/profile.php?u=${encodeURIComponent(row.username)}`,
           },
