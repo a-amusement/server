@@ -6,12 +6,24 @@ import { renderPostCard } from '../feed.js';
 import { renderTrendsCard } from '../trends.js';
 import { userCard } from '../user-card.js';
 
-export function profilePage(viewer, csrf, profile, page, trends = [], follow = {}) {
+export function profilePage(viewer, csrf, profile, page, trends = [], follow = {}, relation = {}) {
   const name = profile.display_name || profile.username;
   const isOwn = viewer && Number(viewer.id) === Number(profile.id);
   const banner = bannerUrl(profile);
-  const cards = page.posts.map((post) => renderPostCard(post, viewer)).join('\n');
-  const loadMore = page.hasMore
+  const isBlocking = Boolean(relation.isBlocking);
+  const isBlockedBy = Boolean(relation.isBlockedBy);
+  const isMuted = Boolean(relation.isMuted);
+  const hiddenNotice = isOwn
+    ? ''
+    : isBlocking
+      ? `You blocked @${profile.username}. Unblock to see their posts.`
+      : isMuted
+        ? `You muted @${profile.username}. Unmute to see their posts.`
+        : isBlockedBy
+          ? `@${profile.username} blocked you. Their posts are hidden.`
+          : '';
+  const cards = hiddenNotice ? '' : page.posts.map((post) => renderPostCard(post, viewer)).join('\n');
+  const loadMore = !hiddenNotice && page.hasMore
     ? `<div class="load-more-wrap">
             <button type="button" class="btn btn-ghost" id="load-more" data-cursor="${e(page.cursor)}" data-user="${e(profile.username)}">Load older posts</button>
         </div>`
@@ -19,16 +31,39 @@ export function profilePage(viewer, csrf, profile, page, trends = [], follow = {
   const followers = Number(follow.followers || 0);
   const following = Number(follow.following || 0);
   const isFollowing = Boolean(follow.isFollowing);
-  const profileUrl = `/profile.php?u=${encodeURIComponent(profile.username)}`;
-  const followAction = isOwn
-    ? '<a href="/settings.php" class="btn btn-ghost btn-sm">Edit profile</a>'
-    : viewer
-      ? `<button type="button" class="btn btn-sm follow-btn${
-          isFollowing ? ' btn-ghost is-following' : ' btn-primary'
-        }" data-username="${e(profile.username)}" data-following="${isFollowing ? '1' : '0'}" aria-pressed="${
-          isFollowing ? 'true' : 'false'
-        }">${isFollowing ? 'Following' : 'Follow'}</button>`
-      : '<a href="/login.php" class="btn btn-primary btn-sm">Log in to follow</a>';
+  let followAction;
+  if (isOwn) {
+    followAction = '<a href="/settings.php" class="btn btn-ghost btn-sm">Edit profile</a>';
+  } else if (!viewer) {
+    followAction = '<a href="/login.php" class="btn btn-primary btn-sm">Log in to follow</a>';
+  } else if (isBlocking) {
+    followAction = '';
+  } else if (isBlockedBy) {
+    followAction = '<button type="button" class="btn btn-ghost btn-sm" disabled>Blocked</button>';
+  } else {
+    followAction = `<button type="button" class="btn btn-sm follow-btn${
+      isFollowing ? ' btn-ghost is-following' : ' btn-primary'
+    }" data-username="${e(profile.username)}" data-following="${isFollowing ? '1' : '0'}" aria-pressed="${
+      isFollowing ? 'true' : 'false'
+    }">${isFollowing ? 'Following' : 'Follow'}</button>`;
+  }
+  const blockControl =
+    viewer && !isOwn
+      ? `<button type="button" class="btn btn-ghost btn-sm block-btn${
+          isBlocking ? ' is-blocking' : ''
+        }" data-username="${e(profile.username)}" data-blocking="${isBlocking ? '1' : '0'}" aria-pressed="${
+          isBlocking ? 'true' : 'false'
+        }" data-reload="1">${isBlocking ? 'Unblock' : 'Block'}</button>`
+      : '';
+  const muteControl =
+    viewer && !isOwn
+      ? `<button type="button" class="btn btn-ghost btn-sm mute-btn${
+          isMuted ? ' is-muted' : ''
+        }" data-username="${e(profile.username)}" data-muted="${isMuted ? '1' : '0'}" aria-pressed="${
+          isMuted ? 'true' : 'false'
+        }" data-reload="1">${isMuted ? 'Unmute' : 'Mute'}</button>`
+      : '';
+  const profileActions = `<div class="profile-actions">${followAction}${blockControl}${muteControl}</div>`;
 
   return (
     pageStart({ title: name, bodyClass: 'app', user: viewer, csrf }) +
@@ -45,7 +80,7 @@ export function profilePage(viewer, csrf, profile, page, trends = [], follow = {
             }
             <div class="profile-top">
                 <div class="profile-avatar">${avatarHtml(profile)}</div>
-                ${followAction}
+                ${profileActions}
             </div>
             <div class="profile-identity">
                 <h1>${e(name)}${verifiedBadge(profile)}</h1>
@@ -59,7 +94,13 @@ export function profilePage(viewer, csrf, profile, page, trends = [], follow = {
             </p>
         </div>
 
-        ${page.posts.length ? '' : '<div class="empty-state"><p class="muted">No posts yet.</p></div>'}
+        ${
+          hiddenNotice
+            ? `<div class="empty-state profile-hidden-note"><p class="muted">${e(hiddenNotice)}</p></div>`
+            : page.posts.length
+              ? ''
+              : '<div class="empty-state"><p class="muted">No posts yet.</p></div>'
+        }
 
         ${cards}
 

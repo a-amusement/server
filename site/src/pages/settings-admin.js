@@ -1,13 +1,41 @@
 // Settings and admin pages, copied from settings.php and admin.php.
 
 import { pageStart, pageEnd, appHeader } from '../layout.js';
-import { e, nl2br, timeAgo, shorten, bannerUrl, verifiedBadge } from '../util.js';
+import { e, nl2br, timeAgo, shorten, bannerUrl, avatarHtml, verifiedBadge } from '../util.js';
 import { csrfField } from '../auth.js';
+
+function relationRow(person, kind) {
+  const name = person.display_name || person.username;
+  const isBlock = kind === 'block';
+  return `<div class="relation-row" data-username="${e(person.username)}">
+      <div class="relation-person">
+          ${avatarHtml(person)}
+          <div>
+              <a href="/profile.php?u=${e(person.username)}"><strong>${e(name)}</strong></a>${verifiedBadge(person)}
+              <span class="muted">@${e(person.username)}</span>
+          </div>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm ${isBlock ? 'block-btn' : 'mute-btn'}" data-username="${e(
+        person.username
+      )}" data-${isBlock ? 'blocking' : 'muted'}="1" aria-pressed="true" data-remove-row="1">${
+        isBlock ? 'Unblock' : 'Unmute'
+      }</button>
+  </div>`;
+}
 
 export function settingsPage(
   user,
   csrf,
-  { message = '', error = '', freebuff = false, freebuffLinked = false, tokens = [], newToken = '' } = {}
+  {
+    message = '',
+    error = '',
+    freebuff = false,
+    freebuffLinked = false,
+    tokens = [],
+    newToken = '',
+    blocked = [],
+    muted = [],
+  } = {}
 ) {
   const tokenRows = tokens.length
     ? tokens
@@ -29,6 +57,13 @@ export function settingsPage(
         )
         .join('\n                ')
     : '<p class="muted">No tokens yet.</p>';
+
+  const blockedList = blocked.length
+    ? blocked.map((person) => relationRow(person, 'block')).join('\n                ')
+    : '<p class="muted relation-empty">No blocked accounts.</p>';
+  const mutedList = muted.length
+    ? muted.map((person) => relationRow(person, 'mute')).join('\n                ')
+    : '<p class="muted relation-empty">No muted accounts.</p>';
 
   const themes = [
     ['light', 'Light'],
@@ -91,6 +126,14 @@ export function settingsPage(
                 </div>
                 <button type="submit" class="btn btn-primary">Save changes</button>
             </form>
+        </div>
+        <div class="profile-card" id="blocked-muted">
+            <h2>Blocked and muted accounts</h2>
+            <p class="muted">Blocked accounts cannot follow you or reply to you. You will not see their posts or comments, and they will not see yours. Muted accounts stay hidden from you, and they are not told about it.</p>
+            <h3>Blocked</h3>
+            <div class="relation-list" data-relation-kind="block">${blockedList}</div>
+            <h3>Muted</h3>
+            <div class="relation-list" data-relation-kind="mute">${mutedList}</div>
         </div>
         ${
           freebuff

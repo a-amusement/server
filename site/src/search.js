@@ -1,6 +1,7 @@
 // Search queries shared by the search page and the public API.
 
 import { attachPostRefs } from './feed.js';
+import { hiddenUsersSql, hiddenUsersParams } from './relations.js';
 
 const MAX_QUERY_LENGTH = 100;
 
@@ -24,13 +25,20 @@ export async function searchUsers(env, query, limit = 20, viewerId = null) {
   const size = Math.max(1, Math.min(100, Math.trunc(Number(limit)) || 20));
   const pattern = `%${escapeLike(query)}%`;
   const prefix = `${escapeLike(query)}%`;
+  const params = [Number(viewerId) || 0];
+  let hiddenClause = '';
+  if (viewerId) {
+    hiddenClause = ` AND ${hiddenUsersSql('users.id')}`;
+    params.push(...hiddenUsersParams(viewerId));
+  }
+  params.push(pattern, pattern, pattern, query, prefix, query, prefix, size);
   const { results } = await env.DB.prepare(
     `SELECT id, username, display_name, bio, avatar_path, role, verified, created_at,
             (SELECT COUNT(*) FROM follows WHERE following_id = users.id) AS followers,
             (SELECT COUNT(*) FROM follows WHERE follower_id = users.id) AS following,
             EXISTS (SELECT 1 FROM follows WHERE follower_id = ? AND following_id = users.id) AS is_following
      FROM users
-     WHERE status <> 'terminated'
+     WHERE status <> 'terminated'${hiddenClause}
        AND (lower(username) LIKE lower(?) ESCAPE '!'
         OR lower(display_name) LIKE lower(?) ESCAPE '!'
         OR lower(bio) LIKE lower(?) ESCAPE '!')
@@ -43,7 +51,7 @@ export async function searchUsers(env, query, limit = 20, viewerId = null) {
      END, username ASC
      LIMIT ?`
   )
-    .bind(Number(viewerId) || 0, pattern, pattern, pattern, query, prefix, query, prefix, size)
+    .bind(...params)
     .all();
 
   return (results || []).map((row) => ({
@@ -84,6 +92,11 @@ export async function searchPosts(
       OR lower(u.display_name) LIKE lower(?) ESCAPE '!')`,
   ];
   params.push(pattern, pattern, pattern);
+
+  if (viewerId) {
+    where.push(hiddenUsersSql('u.id'));
+    params.push(...hiddenUsersParams(viewerId));
+  }
 
   if (mediaOnly) {
     where.push("p.image_path <> ''");

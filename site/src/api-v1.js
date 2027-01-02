@@ -7,6 +7,16 @@ import { fetchPosts, postCursor, attachPostRefs, deletePostTree, resolvePostTarg
 import { saveUpload } from './uploads.js';
 import { postBlock, addPost } from './limits.js';
 import { followCounts, followState, followUser, unfollowUser, listFollowers, listFollowing } from './follows.js';
+import {
+  blockBetween,
+  blockUser,
+  unblockUser,
+  muteUser,
+  unmuteUser,
+  isHiddenForViewer,
+  hiddenUsersSql,
+  hiddenUsersParams,
+} from './relations.js';
 import { cleanQuery, queryLength, searchUsers, searchPostPage } from './search.js';
 import { getTrends, TREND_WINDOW_DAYS } from './trends.js';
 import {
@@ -191,6 +201,15 @@ async function findPost(env, postId, viewerId = null) {
     .bind(postId)
     .first();
   if (!row) return null;
+  if (viewerId) {
+    if (await isHiddenForViewer(env, viewerId, Number(row.user_id))) return null;
+    if (row.repost_of_id) {
+      const source = await env.DB.prepare('SELECT user_id FROM posts WHERE id = ?')
+        .bind(Number(row.repost_of_id))
+        .first();
+      if (!source || (await isHiddenForViewer(env, viewerId, Number(source.user_id)))) return null;
+    }
+  }
   const post = {
     ...row,
     id: Number(row.id),
@@ -386,10 +405,38 @@ async function routeApiV1(request, env, url, who) {
     if (Number(target.id) === Number(who.user.id)) {
       return fail('You cannot follow yourself.', 400, 'invalid_request');
     }
-    if (method === 'POST') await followUser(env, who.user.id, Number(target.id));
-    else await unfollowUser(env, who.user.id, Number(target.id));
+    if (await blockBetween(env, who.user.id, Number(target.id))) {
+      return fail('You cannot follow this account.', 403, 'blocked');
+    }
+    if (method === 'POST') {
+      const ok = await followUser(env, who.user.id, Number(target.id));
+      if (!ok) return fail('You cannot follow this account.', 403, 'blocked');
+    } else {
+      await unfollowUser(env, who.user.id, Number(target.id));
+    }
     const counts = await followCounts(env, Number(target.id));
     return reply({ ok: true, following: method === 'POST', followers: counts.followers });
+  }
+
+  // POST or DELETE /api/v1/users/<username>/block or /mute
+  if (parts.length === 3 && parts[0] === 'users' && (parts[2] === 'block' || parts[2] === 'mute')) {
+    const kind = parts[2];
+    if (method !== 'POST' && method !== 'DELETE') return fail('Method not allowed.', 405, 'method_not_allowed');
+    if (!who) return fail('Authentication required. Send a token in the Authorization header.', 401, 'unauthorized');
+    const target = await userByName(env, parts[1]);
+    if (!target) return fail('User not found.', 404, 'not_found');
+    if (Number(target.id) === Number(who.user.id)) {
+      return fail(`You cannot ${kind} yourself.`, 400, 'invalid_request');
+    }
+    const active = method === 'POST';
+    if (kind === 'block') {
+      if (active) await blockUser(env, who.user.id, Number(target.id));
+      else await unblockUser(env, who.user.id, Number(target.id));
+      return reply({ ok: true, blocked: active });
+    }
+    if (active) await muteUser(env, who.user.id, Number(target.id));
+    else await unmuteUser(env, who.user.id, Number(target.id));
+    return reply({ ok: true, muted: active });
   }
 
   // GET /api/v1/search
@@ -444,7 +491,7 @@ async function routeApiV1(request, env, url, who) {
     if (method !== 'GET') return fail('Method not allowed.', 405, 'method_not_allowed');
     const limitRaw = Number(url.searchParams.get('limit') || 10);
     const limit = Math.max(1, Math.min(50, Number.isFinite(limitRaw) ? Math.trunc(limitRaw) : 10));
-    const trends = await getTrends(env, { limit });
+    const trends = await getTrends(env, { limit, viewerId: who ? Number(who.user.id) : null });
     return reply({
       ok: true,
       window_days: TREND_WINDOW_DAYS,
@@ -639,12 +686,18 @@ async function routeApiV1(request, env, url, who) {
     // /api/v1/posts/<id>/comments
     if (parts.length === 3 && parts[2] === 'comments') {
       if (method === 'GET') {
+        const params = [actionId];
+        let hiddenClause = '';
+        if (who) {
+          hiddenClause = ` AND ${hiddenUsersSql('u.id')}`;
+          params.push(...hiddenUsersParams(who.user.id));
+        }
         const { results } = await env.DB.prepare(
           `SELECT c.id, c.content, c.created_at, u.username, u.display_name, u.avatar_path, u.role, u.verified
            FROM comments c JOIN users u ON u.id = c.user_id
-           WHERE c.post_id = ? ORDER BY c.created_at ASC`
+           WHERE c.post_id = ?${hiddenClause} ORDER BY c.created_at ASC`
         )
-          .bind(actionId)
+          .bind(...params)
           .all();
         return reply({
           ok: true,

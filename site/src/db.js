@@ -55,6 +55,23 @@ const SCHEMA = [
     UNIQUE (follower_id, following_id),
     CHECK (follower_id <> following_id)
   )`,
+  // Blocks stop follows and replies between two accounts. Mutes only hide content.
+  `CREATE TABLE IF NOT EXISTS blocks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    blocker_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    UNIQUE (blocker_id, blocked_id),
+    CHECK (blocker_id <> blocked_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS mutes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    muter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    muted_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    UNIQUE (muter_id, muted_id),
+    CHECK (muter_id <> muted_id)
+  )`,
   `CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
     user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
@@ -155,6 +172,10 @@ const SCHEMA = [
   'CREATE INDEX IF NOT EXISTS idx_likes_post_id ON likes(post_id)',
   'CREATE INDEX IF NOT EXISTS idx_follows_follower ON follows(follower_id, created_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_follows_following ON follows(following_id, created_at DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_blocks_blocker ON blocks(blocker_id, created_at DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_blocks_blocked ON blocks(blocked_id)',
+  'CREATE INDEX IF NOT EXISTS idx_mutes_muter ON mutes(muter_id, created_at DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_mutes_muted ON mutes(muted_id)',
 ];
 
 let ready = null;

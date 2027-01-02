@@ -647,6 +647,49 @@
       }
     });
 
+    // Block or mute an account from a profile or settings page.
+    document.addEventListener('click', async (event) => {
+      const btn = event.target instanceof Element ? event.target.closest('.block-btn, .mute-btn') : null;
+      if (!btn || btn.disabled) return;
+      event.preventDefault();
+      const isBlock = btn.classList.contains('block-btn');
+      const kind = isBlock ? 'block' : 'mute';
+      const username = btn.dataset.username || '';
+      if (!username) return;
+      btn.disabled = true;
+      try {
+        const data = await api('/api/' + kind + '.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username }),
+        });
+        const active = Boolean(isBlock ? data.blocked : data.muted);
+        btn.dataset[isBlock ? 'blocking' : 'muted'] = active ? '1' : '0';
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        btn.classList.toggle(isBlock ? 'is-blocking' : 'is-muted', active);
+        btn.textContent = isBlock ? (active ? 'Unblock' : 'Block') : (active ? 'Unmute' : 'Mute');
+        if (btn.dataset.removeRow === '1') {
+          const row = btn.closest('.relation-row');
+          const list = row ? row.parentNode : null;
+          if (row) row.remove();
+          if (list && !list.querySelector('.relation-row')) {
+            const p = document.createElement('p');
+            p.className = 'muted relation-empty';
+            p.textContent = isBlock ? 'No blocked accounts.' : 'No muted accounts.';
+            list.appendChild(p);
+          }
+        } else if (btn.dataset.reload === '1') {
+          navStart();
+          window.location.reload();
+          return;
+        }
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     // Open a post page when a post is clicked. Buttons, links, forms and the comments stay as they are.
     document.addEventListener('click', (event) => {
       const target = event.target instanceof Element ? event.target : null;

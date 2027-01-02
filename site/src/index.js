@@ -32,6 +32,7 @@ import { saveUpload, serveUpload } from './uploads.js';
 import { handleApi } from './api.js';
 import { removeCommentNotification } from './notifications.js';
 import { followState, listFollowers, listFollowing } from './follows.js';
+import { relationState, listBlocked, listMuted } from './relations.js';
 import { landingPage } from './pages/landing.js';
 import { aboutPage } from './pages/about.js';
 import { homePage } from './pages/home.js';
@@ -268,7 +269,7 @@ async function handlePage(request, env, url, session) {
   if (path === '/trends' || path === '/trends.php') {
     let trends = [];
     try {
-      trends = await getTrends(env, { limit: 30 });
+      trends = await getTrends(env, { limit: 30, viewerId: session.user ? Number(session.user.id) : null });
     } catch (err) {
       console.error('trends failed', err);
     }
@@ -305,7 +306,7 @@ async function handlePage(request, env, url, session) {
     }
     let trends = [];
     try {
-      trends = await getTrends(env, { limit: 20 });
+      trends = await getTrends(env, { limit: 20, viewerId: session.user ? Number(session.user.id) : null });
     } catch (err) {
       console.error('trends failed', err);
     }
@@ -326,7 +327,7 @@ async function handlePage(request, env, url, session) {
     }
     let trends = [];
     try {
-      trends = await getTrends(env, { limit: 10 });
+      trends = await getTrends(env, { limit: 10, viewerId: Number(session.user.id) });
     } catch (err) {
       console.error('trends failed', err);
     }
@@ -445,7 +446,7 @@ async function handlePage(request, env, url, session) {
     const comments = await fetchPostComments(env, post.id, session.user);
     let trends = [];
     try {
-      trends = await getTrends(env, { limit: 10 });
+      trends = await getTrends(env, { limit: 10, viewerId });
     } catch (err) {
       console.error('trends failed', err);
     }
@@ -499,17 +500,19 @@ async function handlePage(request, env, url, session) {
     });
     let trends = [];
     try {
-      trends = await getTrends(env, { limit: 10 });
+      trends = await getTrends(env, { limit: 10, viewerId: session.user ? Number(session.user.id) : null });
     } catch (err) {
       console.error('trends failed', err);
     }
-    const followInfo = await followState(env, session.user ? Number(session.user.id) : null, Number(profile.id));
+    const viewerId = session.user ? Number(session.user.id) : null;
+    const followInfo = await followState(env, viewerId, Number(profile.id));
     const follow = {
       followers: followInfo.followers,
       following: followInfo.following,
       isFollowing: followInfo.is_following,
     };
-    return new Response(profilePage(session.user, token, profile, page, trends, follow), {
+    const relation = await relationState(env, viewerId, Number(profile.id));
+    return new Response(profilePage(session.user, token, profile, page, trends, follow, relation), {
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -751,8 +754,19 @@ async function handlePage(request, env, url, session) {
       created_at: row.created_at,
       last_used_at: row.last_used_at,
     }));
+    const blocked = await listBlocked(env, session.user.id);
+    const muted = await listMuted(env, session.user.id);
     return new Response(
-      settingsPage(session.user, token, { message, error, freebuff: freebuffOn, freebuffLinked, tokens, newToken }),
+      settingsPage(session.user, token, {
+        message,
+        error,
+        freebuff: freebuffOn,
+        freebuffLinked,
+        tokens,
+        newToken,
+        blocked,
+        muted,
+      }),
       {
         status: error ? 400 : 200,
         headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -1010,6 +1024,12 @@ async function handlePage(request, env, url, session) {
               await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId).run();
               await env.DB.prepare('DELETE FROM freebuff_links WHERE user_id = ?').bind(targetId).run();
               await env.DB.prepare('DELETE FROM follows WHERE follower_id = ? OR following_id = ?')
+                .bind(targetId, targetId)
+                .run();
+              await env.DB.prepare('DELETE FROM blocks WHERE blocker_id = ? OR blocked_id = ?')
+                .bind(targetId, targetId)
+                .run();
+              await env.DB.prepare('DELETE FROM mutes WHERE muter_id = ? OR muted_id = ?')
                 .bind(targetId, targetId)
                 .run();
               await env.DB.prepare("UPDATE users SET status = 'terminated', status_reason = ?, updated_at = ? WHERE id = ?")

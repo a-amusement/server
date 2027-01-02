@@ -1,6 +1,7 @@
 // Follows: who follows whom. Profiles, the web API and the public API share this.
 
 import { nowIso } from './util.js';
+import { blockBetween, hiddenUsersSql, hiddenUsersParams } from './relations.js';
 
 /** Follower and following counts for one account. */
 export async function followCounts(env, userId) {
@@ -23,9 +24,11 @@ export async function isFollowing(env, followerId, followingId) {
 }
 
 export async function followUser(env, followerId, followingId) {
+  if (await blockBetween(env, followerId, followingId)) return false;
   await env.DB.prepare('INSERT OR IGNORE INTO follows (follower_id, following_id, created_at) VALUES (?, ?, ?)')
     .bind(Number(followerId), Number(followingId), nowIso())
     .run();
+  return true;
 }
 
 export async function unfollowUser(env, followerId, followingId) {
@@ -58,15 +61,21 @@ function limitSize(limit, fallback = 50) {
 /** People who follow userId, newest follow first. */
 export async function listFollowers(env, userId, limit = 50, viewerId = null) {
   const size = limitSize(limit, 50);
+  const params = [Number(viewerId) || 0, Number(userId)];
+  let hiddenClause = '';
+  if (viewerId) {
+    hiddenClause = ` AND ${hiddenUsersSql('u.id')}`;
+    params.push(...hiddenUsersParams(viewerId));
+  }
   const { results } = await env.DB.prepare(
     `SELECT ${LIST_COLUMNS}
      FROM follows f
      JOIN users u ON u.id = f.follower_id
-     WHERE f.following_id = ? AND u.status = 'active'
+     WHERE f.following_id = ? AND u.status = 'active'${hiddenClause}
      ORDER BY f.created_at DESC, f.id DESC
      LIMIT ${size}`
   )
-    .bind(Number(viewerId) || 0, Number(userId))
+    .bind(...params)
     .all();
   return results || [];
 }
@@ -74,15 +83,21 @@ export async function listFollowers(env, userId, limit = 50, viewerId = null) {
 /** Accounts that userId follows, newest follow first. */
 export async function listFollowing(env, userId, limit = 50, viewerId = null) {
   const size = limitSize(limit, 50);
+  const params = [Number(viewerId) || 0, Number(userId)];
+  let hiddenClause = '';
+  if (viewerId) {
+    hiddenClause = ` AND ${hiddenUsersSql('u.id')}`;
+    params.push(...hiddenUsersParams(viewerId));
+  }
   const { results } = await env.DB.prepare(
     `SELECT ${LIST_COLUMNS}
      FROM follows f
      JOIN users u ON u.id = f.following_id
-     WHERE f.follower_id = ? AND u.status = 'active'
+     WHERE f.follower_id = ? AND u.status = 'active'${hiddenClause}
      ORDER BY f.created_at DESC, f.id DESC
      LIMIT ${size}`
   )
-    .bind(Number(viewerId) || 0, Number(userId))
+    .bind(...params)
     .all();
   return results || [];
 }

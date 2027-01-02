@@ -141,12 +141,33 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
   links to `/followers?u={username}` and `/following?u={username}`. Those pages list accounts.
 - Follows live in the `follows` table: one row for each follower and followed pair, with a unique
   key on the pair and a check that stops self-follows. Terminating an account deletes its follows.
+- A block removes follows both ways and stops new follows between the two accounts. See Blocks and mutes.
 - Web API: `POST /api/follow.php` with `{ "username": "name" }` toggles the follow and answers
   `{ "ok": true, "following": true, "followers": 12 }`. It needs the session cookie and CSRF.
 - Public API: user objects include `followers`, `following` and `is_following` (for the token's
   account). `POST` and `DELETE /api/v1/users/{username}/follow` follow and unfollow. The lists
   are `GET /api/v1/users/{username}/followers` and `/following`. See `/api-docs`.
 - Code: `src/follows.js`, routes in `src/index.js`, `src/api.js` and `src/api-v1.js`.
+
+## Blocks and mutes
+
+- A signed-in user can block or mute another account from its profile page. The profile shows
+  Block/Mute buttons, or Unblock/Unmute when the state is on. Settings also lists blocked and
+  muted accounts with buttons to undo each one.
+- A block removes follows both ways. While the block stays, neither account can follow or reply to
+  the other. Posts, comments, search results, trends and notifications stay hidden from both
+  accounts. Existing comments are kept but hidden.
+- A mute hides posts, comments, search results, trends and notifications from the muter only. The
+  muted account is not told, and can still follow and reply. The muter does not see those replies.
+- Web API: `POST /api/block.php` and `POST /api/mute.php` toggle the state with
+  `{ "username": "name" }`. They need the session cookie and CSRF, and answer
+  `{ "ok": true, "blocked": true }` or `{ "ok": true, "muted": true }`. The same call turns it off.
+- Public API: `POST` and `DELETE /api/v1/users/{username}/block` and `/mute`. A follow between
+  blocked accounts answers `403` with `code: "blocked"`. Content lists hide blocked and muted
+  accounts for the token's user. See `/api-docs`.
+- Code: `src/relations.js`, tables `blocks` and `mutes` in `src/db.js`. Terminating an account
+  deletes its blocks and mutes. The follow, feed, comment, search, trend and notification
+  queries apply the rules from `src/relations.js`.
 
 ## Smooth page loading
 
@@ -168,7 +189,7 @@ The JSON API lives under `/api/v1`. Its documentation page is `/api-docs` (sourc
 
 - A new post makes a notification for each active follower of the author, except the author.
   A like or a comment makes one notification for the post author, unless they did it themselves. Each row has a
-  `kind`: `new_post`, `like` or `comment`. The rows live in the `notifications` table. When a post
+  `kind`: `new_post`, `like` or `comment`. Blocked and muted accounts do not make notifications. The rows live in the `notifications` table. When a post
   is deleted, its notifications go too. Removing a like removes its notification, and deleting a
   comment removes the comment notification.
 - Signed-in pages show a bell with an unread count. The page checks `/api/notifications.php` every

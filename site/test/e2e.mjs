@@ -103,6 +103,8 @@ async function main() {
   const ALICE = 'alice' + RUN;
   const BOB = 'bob' + RUN;
   const CAROL = 'carol' + RUN;
+  const DAVE = 'dave' + RUN;
+  const EVA = 'eva' + RUN;
 
   const landing = await req('/');
   check('landing page is 200', landing.status === 200, String(landing.status));
@@ -886,6 +888,275 @@ async function main() {
     feedAfterTreeHtml.split('<article class="post-card"').find((part) => part.startsWith(` data-post-id="${tempQuoteId}"`)) || ''
   ).split('</article>')[0];
   check('quote box is gone from the kept quote post', keptQuoteArticle.includes('temp quote stays') && !keptQuoteArticle.includes('class="quote-card"') && !keptQuoteArticle.includes('temp source for delete'), keptQuoteArticle.slice(0, 300));
+
+  // --- Blocks and mutes ---
+  const docsRelations = await req('/api-docs');
+  check('api docs explain blocks and mutes', docsRelations.status === 200 && docsRelations.text.includes('Blocks and mutes') && docsRelations.text.includes('/block'), docsRelations.text.slice(0, 120));
+  jar.clear();
+  const guestBlock = await req('/api/block.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: ALICE }) });
+  check('guest block is 401', guestBlock.status === 401, String(guestBlock.status));
+  const guestMute = await req('/api/mute.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: ALICE }) });
+  check('guest mute is 401', guestMute.status === 401, String(guestMute.status));
+
+  await register(DAVE, DAVE + '@example.com');
+  const daveHome = await req('/home');
+  const daveRelToken = csrf(daveHome.text);
+  const daveRelPost = await makePost(daveRelToken, 'dave block test post');
+  const daveRelPostId = JSON.parse(daveRelPost.text).post_id;
+  check('dave relation post is created', daveRelPost.status === 200 && daveRelPostId > 0, daveRelPost.text.slice(0, 120));
+
+  await register(EVA, EVA + '@example.com');
+  const evaHome = await req('/home');
+  const evaRelToken = csrf(evaHome.text);
+  const evaRelPost = await makePost(evaRelToken, 'eva block test post');
+  const evaRelPostId = JSON.parse(evaRelPost.text).post_id;
+  check('eva relation post is created', evaRelPost.status === 200 && evaRelPostId > 0, evaRelPost.text.slice(0, 120));
+  const evaCommentBefore = await req('/api/comments.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': evaRelToken },
+    body: JSON.stringify({ post_id: daveRelPostId, content: 'eva block test comment' }),
+  });
+  check('eva can comment before any block', evaCommentBefore.status === 200 && JSON.parse(evaCommentBefore.text).ok === true, evaCommentBefore.text.slice(0, 120));
+  const evaFollowsDave = await req('/api/follow.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': evaRelToken },
+    body: JSON.stringify({ username: DAVE }),
+  });
+  check('eva follows dave before block or mute', evaFollowsDave.status === 200 && JSON.parse(evaFollowsDave.text).following === true, evaFollowsDave.text.slice(0, 120));
+  const evaRelApiToken = await createToken();
+  check('eva made a relation test token', evaRelApiToken.startsWith('aa_'), evaRelApiToken.slice(0, 5));
+
+  await login(DAVE + '@example.com');
+  const daveHomeRel = await req('/home');
+  let daveRelToken2 = csrf(daveHomeRel.text);
+  const daveFollowsEva = await req('/api/follow.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': daveRelToken2 },
+    body: JSON.stringify({ username: EVA }),
+  });
+  check('dave follows eva before block or mute', daveFollowsEva.status === 200 && JSON.parse(daveFollowsEva.text).following === true, daveFollowsEva.text.slice(0, 120));
+  const daveRelApiToken = await createToken();
+  check('dave made a relation test token', daveRelApiToken.startsWith('aa_'), daveRelApiToken.slice(0, 5));
+  const evaBeforeMute = JSON.parse((await req('/api/v1/users/' + EVA)).text);
+  check(
+    'both accounts follow each other before mute',
+    Boolean(evaBeforeMute.user) && evaBeforeMute.user.followers === 1 && evaBeforeMute.user.following === 1,
+    JSON.stringify(evaBeforeMute.user || {}).slice(0, 240)
+  );
+
+  // Dave mutes Eva.
+  const mute1 = await req('/api/mute.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': daveRelToken2 },
+    body: JSON.stringify({ username: EVA }),
+  });
+  const mute1Json = JSON.parse(mute1.text);
+  check('dave can mute eva', mute1.status === 200 && mute1Json.ok === true && mute1Json.muted === true, mute1.text.slice(0, 120));
+  const daveHomeMuted = await req('/home');
+  check('muted account post is hidden from the feed', !daveHomeMuted.text.includes('eva block test post') && daveHomeMuted.text.includes('dave block test post'), daveHomeMuted.text.slice(0, 200));
+  const daveFeedMuted = JSON.parse((await req('/api/feed.php')).text);
+  check('muted account post is hidden from the feed api', !daveFeedMuted.html.includes('eva block test post'), daveFeedMuted.html.slice(0, 200));
+  const davePostPageMuted = await req('/post.php?id=' + daveRelPostId);
+  check('muted account comment is hidden on the post page', davePostPageMuted.status === 200 && davePostPageMuted.text.includes('dave block test post') && !davePostPageMuted.text.includes('eva block test comment'), davePostPageMuted.text.slice(0, 240));
+  const daveSearchMuted = await req('/search?q=' + encodeURIComponent(EVA) + '&tab=people');
+  check('muted account is hidden from search', daveSearchMuted.status === 200 && !daveSearchMuted.text.includes('@' + EVA), daveSearchMuted.text.slice(0, 240));
+  const evaProfileAsDaveMuted = await req('/profile.php?u=' + EVA);
+  check(
+    'muted profile hides posts and shows unmute',
+    evaProfileAsDaveMuted.status === 200 &&
+      evaProfileAsDaveMuted.text.includes('You muted @' + EVA) &&
+      !evaProfileAsDaveMuted.text.includes('eva block test post') &&
+      evaProfileAsDaveMuted.text.includes('mute-btn is-muted') &&
+      evaProfileAsDaveMuted.text.includes('>Unmute</button>'),
+    evaProfileAsDaveMuted.text.slice(0, 260)
+  );
+  const daveSettingsMuted = await req('/settings.php');
+  check(
+    'settings lists muted accounts with unmute',
+    daveSettingsMuted.status === 200 &&
+      daveSettingsMuted.text.includes('id="blocked-muted"') &&
+      daveSettingsMuted.text.includes('data-username="' + EVA + '"') &&
+      daveSettingsMuted.text.includes('>Unmute</button>'),
+    daveSettingsMuted.text.slice(0, 260)
+  );
+
+  await login(EVA + '@example.com');
+  const evaHomeWhileMuted = await req('/home');
+  check('mute hides content only from the muter', evaHomeWhileMuted.text.includes('dave block test post'), evaHomeWhileMuted.text.slice(0, 240));
+  const evaTokenWhileMuted = csrf(evaHomeWhileMuted.text);
+  const evaCommentWhileMuted = await req('/api/comments.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': evaTokenWhileMuted },
+    body: JSON.stringify({ post_id: daveRelPostId, content: 'eva muted reply' }),
+  });
+  check('mute does not stop eva replying', evaCommentWhileMuted.status === 200 && JSON.parse(evaCommentWhileMuted.text).ok === true, evaCommentWhileMuted.text.slice(0, 120));
+
+  await login(DAVE + '@example.com');
+  const daveNotifsMuted = JSON.parse((await req('/api/notifications.php')).text);
+  check(
+    'muted account does not show in notifications',
+    !(daveNotifsMuted.notifications || []).some((n) => n.actor && n.actor.username === EVA),
+    JSON.stringify(daveNotifsMuted.notifications || []).slice(0, 260)
+  );
+  const daveHomeBeforeUnmute = await req('/home');
+  const daveRelToken3 = csrf(daveHomeBeforeUnmute.text);
+  const unmute1 = await req('/api/mute.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': daveRelToken3 },
+    body: JSON.stringify({ username: EVA }),
+  });
+  check('dave can unmute eva', unmute1.status === 200 && JSON.parse(unmute1.text).muted === false, unmute1.text.slice(0, 120));
+  const daveHomeAfterUnmute = await req('/home');
+  check('unmuted account post returns to the feed', daveHomeAfterUnmute.text.includes('eva block test post'), daveHomeAfterUnmute.text.slice(0, 240));
+  const davePostPageAfterUnmute = await req('/post.php?id=' + daveRelPostId);
+  check('unmuted comments return on the post page', davePostPageAfterUnmute.text.includes('eva block test comment') && davePostPageAfterUnmute.text.includes('eva muted reply'), davePostPageAfterUnmute.text.slice(0, 240));
+
+  // Dave blocks Eva. Both follows go, and both accounts hide each other.
+  const daveRelToken4 = csrf(daveHomeAfterUnmute.text);
+  const block1 = await req('/api/block.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': daveRelToken4 },
+    body: JSON.stringify({ username: EVA }),
+  });
+  const block1Json = JSON.parse(block1.text);
+  check('dave can block eva', block1.status === 200 && block1Json.ok === true && block1Json.blocked === true, block1.text.slice(0, 120));
+  const evaAfterBlock = JSON.parse((await req('/api/v1/users/' + EVA)).text);
+  check(
+    'block removes follows both ways',
+    Boolean(evaAfterBlock.user) && evaAfterBlock.user.followers === 0 && evaAfterBlock.user.following === 0,
+    JSON.stringify(evaAfterBlock.user || {}).slice(0, 240)
+  );
+  const daveHomeBlocked = await req('/home');
+  check('blocked account post is hidden from the blocker feed', !daveHomeBlocked.text.includes('eva block test post') && !daveHomeBlocked.text.includes('eva block test comment'), daveHomeBlocked.text.slice(0, 220));
+  const evaProfileAsDaveBlocked = await req('/profile.php?u=' + EVA);
+  check(
+    'blocked profile hides posts and shows unblock',
+    evaProfileAsDaveBlocked.status === 200 &&
+      evaProfileAsDaveBlocked.text.includes('You blocked @' + EVA) &&
+      !evaProfileAsDaveBlocked.text.includes('follow-btn') &&
+      evaProfileAsDaveBlocked.text.includes('block-btn is-blocking') &&
+      evaProfileAsDaveBlocked.text.includes('>Unblock</button>'),
+    evaProfileAsDaveBlocked.text.slice(0, 260)
+  );
+  const daveSettingsBlocked = await req('/settings.php');
+  check(
+    'settings lists blocked accounts with unblock',
+    daveSettingsBlocked.status === 200 &&
+      daveSettingsBlocked.text.includes('id="blocked-muted"') &&
+      daveSettingsBlocked.text.includes('data-username="' + EVA + '"') &&
+      daveSettingsBlocked.text.includes('>Unblock</button>'),
+    daveSettingsBlocked.text.slice(0, 260)
+  );
+  const davePostByIdForEva = await req('/api/v1/posts/' + daveRelPostId, { headers: { Authorization: 'Bearer ' + evaRelApiToken } });
+  check('api v1 hides a blocked account post', davePostByIdForEva.status === 404, String(davePostByIdForEva.status));
+  const evaPostByIdForDave = await req('/api/v1/posts/' + evaRelPostId, { headers: { Authorization: 'Bearer ' + daveRelApiToken } });
+  check('api v1 hides the blocker post from the blocked account', evaPostByIdForDave.status === 404, String(evaPostByIdForDave.status));
+
+  await login(EVA + '@example.com');
+  const evaHomeBlocked = await req('/home');
+  const evaBlockedToken = csrf(evaHomeBlocked.text);
+  const evaFollowBlocked = await req('/api/follow.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': evaBlockedToken },
+    body: JSON.stringify({ username: DAVE }),
+  });
+  check('a blocked account cannot follow the blocker', evaFollowBlocked.status === 403 && JSON.parse(evaFollowBlocked.text).error.includes('cannot follow'), evaFollowBlocked.text.slice(0, 140));
+  const evaReplyBlocked = await req('/api/comments.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': evaBlockedToken },
+    body: JSON.stringify({ post_id: daveRelPostId, content: 'eva blocked reply' }),
+  });
+  check('a blocked account cannot reply to the blocker', evaReplyBlocked.status === 403 && JSON.parse(evaReplyBlocked.text).error.includes('cannot reply'), evaReplyBlocked.text.slice(0, 140));
+  const evaV1FollowBlocked = await req('/api/v1/users/' + DAVE + '/follow', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + evaRelApiToken },
+  });
+  check('api v1 blocks follow with a blocked error', evaV1FollowBlocked.status === 403 && JSON.parse(evaV1FollowBlocked.text).code === 'blocked', evaV1FollowBlocked.text.slice(0, 140));
+  const evaV1ReplyBlocked = await req(`/api/v1/posts/${daveRelPostId}/comments`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + evaRelApiToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content: 'eva blocked api reply' }),
+  });
+  check('api v1 stops a blocked account replying', evaV1ReplyBlocked.status === 404, evaV1ReplyBlocked.text.slice(0, 140));
+  const evaPostPageBlocked = await req('/post.php?id=' + daveRelPostId);
+  check('post page is hidden from the blocked account', evaPostPageBlocked.status === 404, String(evaPostPageBlocked.status));
+  const daveProfileAsEvaBlocked = await req('/profile.php?u=' + DAVE);
+  check(
+    'blocked account sees the blocker profile hidden',
+    daveProfileAsEvaBlocked.status === 200 &&
+      daveProfileAsEvaBlocked.text.includes('@' + DAVE + ' blocked you') &&
+      !daveProfileAsEvaBlocked.text.includes('dave block test post') &&
+      daveProfileAsEvaBlocked.text.includes('disabled>Blocked</button>') &&
+      !daveProfileAsEvaBlocked.text.includes('follow-btn'),
+    daveProfileAsEvaBlocked.text.slice(0, 260)
+  );
+  const evaSearchBlocked = await req('/search?q=' + encodeURIComponent(DAVE) + '&tab=people');
+  check('blocked account is hidden from search', evaSearchBlocked.status === 200 && !evaSearchBlocked.text.includes('@' + DAVE), evaSearchBlocked.text.slice(0, 220));
+  const evaV1PostsBlocked = JSON.parse((await req('/api/v1/posts?username=' + DAVE + '&limit=5', { headers: { Authorization: 'Bearer ' + evaRelApiToken } })).text);
+  check('api v1 hides blocked account posts from lists', Array.isArray(evaV1PostsBlocked.posts) && evaV1PostsBlocked.posts.length === 0, JSON.stringify(evaV1PostsBlocked).slice(0, 200));
+
+  await login(DAVE + '@example.com');
+  const daveHomeUnblock = await req('/home');
+  const daveRelToken5 = csrf(daveHomeUnblock.text);
+  const unblock1 = await req('/api/block.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': daveRelToken5 },
+    body: JSON.stringify({ username: EVA }),
+  });
+  check('dave can unblock eva', unblock1.status === 200 && JSON.parse(unblock1.text).blocked === false, unblock1.text.slice(0, 120));
+  const daveHomeAfterUnblock = await req('/home');
+  check('unblocked account post returns to the feed', daveHomeAfterUnblock.text.includes('eva block test post'), daveHomeAfterUnblock.text.slice(0, 220));
+  const evaProfileAfterUnblock = await req('/profile.php?u=' + EVA);
+  check(
+    'unblocked profile shows follow and mute controls again',
+    evaProfileAfterUnblock.status === 200 &&
+      !evaProfileAfterUnblock.text.includes('You blocked @' + EVA) &&
+      evaProfileAfterUnblock.text.includes('follow-btn') &&
+      evaProfileAfterUnblock.text.includes('mute-btn'),
+    evaProfileAfterUnblock.text.slice(0, 240)
+  );
+  const daveSettingsAfterUnblock = await req('/settings.php');
+  check(
+    'settings removes the unblocked account',
+    daveSettingsAfterUnblock.status === 200 && !daveSettingsAfterUnblock.text.includes('data-username="' + EVA + '"'),
+    daveSettingsAfterUnblock.text.slice(0, 240)
+  );
+
+  // Public API block and mute controls.
+  await login(EVA + '@example.com');
+  await req('/home');
+  const evaV1Block = await req('/api/v1/users/' + DAVE + '/block', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + evaRelApiToken },
+  });
+  check('api v1 block works', evaV1Block.status === 200 && JSON.parse(evaV1Block.text).blocked === true, evaV1Block.text.slice(0, 120));
+  const evaV1Mute = await req('/api/v1/users/' + DAVE + '/mute', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + evaRelApiToken },
+  });
+  check('api v1 mute works', evaV1Mute.status === 200 && JSON.parse(evaV1Mute.text).muted === true, evaV1Mute.text.slice(0, 120));
+  const evaV1PostsHidden = JSON.parse((await req('/api/v1/posts?username=' + DAVE + '&limit=5', { headers: { Authorization: 'Bearer ' + evaRelApiToken } })).text);
+  check('api v1 hides muted and blocked account posts from lists', Array.isArray(evaV1PostsHidden.posts) && evaV1PostsHidden.posts.length === 0, JSON.stringify(evaV1PostsHidden).slice(0, 200));
+  const evaV1Unblock = await req('/api/v1/users/' + DAVE + '/block', {
+    method: 'DELETE',
+    headers: { Authorization: 'Bearer ' + evaRelApiToken },
+  });
+  check('api v1 unblock works', evaV1Unblock.status === 200 && JSON.parse(evaV1Unblock.text).blocked === false, evaV1Unblock.text.slice(0, 120));
+  const evaV1PostsStillMuted = JSON.parse((await req('/api/v1/posts?username=' + DAVE + '&limit=5', { headers: { Authorization: 'Bearer ' + evaRelApiToken } })).text);
+  check('api v1 still hides a muted account after unblock', Array.isArray(evaV1PostsStillMuted.posts) && evaV1PostsStillMuted.posts.length === 0, JSON.stringify(evaV1PostsStillMuted).slice(0, 200));
+  const evaV1Unmute = await req('/api/v1/users/' + DAVE + '/mute', {
+    method: 'DELETE',
+    headers: { Authorization: 'Bearer ' + evaRelApiToken },
+  });
+  check('api v1 unmute works', evaV1Unmute.status === 200 && JSON.parse(evaV1Unmute.text).muted === false, evaV1Unmute.text.slice(0, 120));
+  const evaV1PostsVisible = JSON.parse((await req('/api/v1/posts?username=' + DAVE + '&limit=5', { headers: { Authorization: 'Bearer ' + evaRelApiToken } })).text);
+  check('api v1 shows posts again after unmute', Array.isArray(evaV1PostsVisible.posts) && evaV1PostsVisible.posts.length === 1, JSON.stringify(evaV1PostsVisible).slice(0, 200));
+  const evaFollowAgain = await req('/api/follow.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf((await req('/home')).text) },
+    body: JSON.stringify({ username: DAVE }),
+  });
+  check('eva can follow dave again after unblock', evaFollowAgain.status === 200 && JSON.parse(evaFollowAgain.text).following === true, evaFollowAgain.text.slice(0, 120));
 
   console.log(`\n${pass} passed, ${fails.length} failed`);
   if (fails.length) {

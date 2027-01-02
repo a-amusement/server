@@ -15,6 +15,17 @@ import {
   unreadCount,
 } from './notifications.js';
 import { followCounts, isFollowing, followUser, unfollowUser } from './follows.js';
+import {
+  blockBetween,
+  blockUser,
+  unblockUser,
+  muteUser,
+  unmuteUser,
+  relationState,
+  isHiddenForViewer,
+  hiddenUsersSql,
+  hiddenUsersParams,
+} from './relations.js';
 
 function requireLoginApi(session) {
   if (!session.user) {
@@ -108,6 +119,14 @@ async function commentsApi(request, env, url, session) {
     if ([...content].length > 500) return jsonError('Comment is too long.');
     const postId = await resolvePostTarget(env, rawPostId);
     if (!postId) return jsonError('Post not found.', 404);
+    const postRow = await env.DB.prepare('SELECT user_id FROM posts WHERE id = ?').bind(postId).first();
+    if (!postRow) return jsonError('Post not found.', 404);
+    if (await blockBetween(env, session.user.id, postRow.user_id)) {
+      return jsonError('You cannot reply to this account.', 403);
+    }
+    if (await isHiddenForViewer(env, session.user.id, postRow.user_id)) {
+      return jsonError('Post not found.', 404);
+    }
 
     const created = nowIso();
     const row = await env.DB.prepare(
@@ -141,18 +160,28 @@ async function commentsApi(request, env, url, session) {
   if (!rawPostId || rawPostId <= 0) return jsonError('Invalid post.');
   const postId = await resolvePostTarget(env, rawPostId);
   if (!postId) return json({ ok: true, comments: [] });
+  const postRow = await env.DB.prepare('SELECT user_id FROM posts WHERE id = ?').bind(postId).first();
+  if (!postRow) return json({ ok: true, comments: [] });
+  const viewer = session.user;
+  if (viewer && (await isHiddenForViewer(env, viewer.id, postRow.user_id))) {
+    return json({ ok: true, comments: [] });
+  }
 
+  const params = [postId];
+  let hiddenClause = '';
+  if (viewer) {
+    hiddenClause = ` AND ${hiddenUsersSql('u.id')}`;
+    params.push(...hiddenUsersParams(viewer.id));
+  }
   const { results } = await env.DB.prepare(
     `SELECT c.id, c.user_id, c.content, c.created_at, u.username, u.display_name, u.avatar_path, u.verified, u.role
      FROM comments c
      JOIN users u ON u.id = c.user_id
-     WHERE c.post_id = ?
+     WHERE c.post_id = ?${hiddenClause}
      ORDER BY c.created_at ASC`
   )
-    .bind(postId)
+    .bind(...params)
     .all();
-
-  const viewer = session.user;
   return json({
     ok: true,
     comments: (results || []).map((row) => ({
@@ -220,12 +249,54 @@ async function followApi(request, env, session) {
     .first();
   if (!target || target.status === 'terminated') return jsonError('User not found.', 404);
   if (Number(target.id) === Number(session.user.id)) return jsonError('You cannot follow yourself.');
+  if (await blockBetween(env, session.user.id, target.id)) {
+    return jsonError('You cannot follow this account.', 403);
+  }
 
   const following = await isFollowing(env, session.user.id, target.id);
-  if (following) await unfollowUser(env, session.user.id, target.id);
-  else await followUser(env, session.user.id, target.id);
+  if (following) {
+    await unfollowUser(env, session.user.id, target.id);
+  } else {
+    const ok = await followUser(env, session.user.id, target.id);
+    if (!ok) return jsonError('You cannot follow this account.', 403);
+  }
   const counts = await followCounts(env, target.id);
   return json({ ok: true, following: !following, followers: counts.followers });
+}
+
+async function relationApi(request, env, session, kind) {
+  if (request.method !== 'POST') return jsonError('Method not allowed', 405);
+  const denied = requireLoginApi(session);
+  if (denied) return denied;
+  const input = await readJson(request);
+  if (!csrfValid(request, session, null)) {
+    return jsonError('Your session expired. Reload the page and try again.', 419);
+  }
+  const username = String(input.username || '').trim();
+  if (username === '') return jsonError(kind === 'block' ? 'Pick a user to block.' : 'Pick a user to mute.');
+  const target = await env.DB.prepare('SELECT id, status FROM users WHERE lower(username) = lower(?)')
+    .bind(username)
+    .first();
+  if (!target || target.status === 'terminated') return jsonError('User not found.', 404);
+  if (Number(target.id) === Number(session.user.id)) {
+    return jsonError(`You cannot ${kind} yourself.`, 400);
+  }
+
+  const state = await relationState(env, session.user.id, target.id);
+  if (kind === 'block') {
+    if (state.isBlocking) {
+      await unblockUser(env, session.user.id, target.id);
+      return json({ ok: true, blocked: false });
+    }
+    await blockUser(env, session.user.id, target.id);
+    return json({ ok: true, blocked: true });
+  }
+  if (state.isMuted) {
+    await unmuteUser(env, session.user.id, target.id);
+    return json({ ok: true, muted: false });
+  }
+  await muteUser(env, session.user.id, target.id);
+  return json({ ok: true, muted: true });
 }
 
 async function themeApi(request, env, session) {
@@ -521,6 +592,10 @@ export async function handleApi(request, env, url, session) {
       return likeApi(request, env, session);
     case '/api/follow.php':
       return followApi(request, env, session);
+    case '/api/block.php':
+      return relationApi(request, env, session, 'block');
+    case '/api/mute.php':
+      return relationApi(request, env, session, 'mute');
     case '/api/repost.php':
       return repostApi(request, env, session);
     case '/api/theme.php':

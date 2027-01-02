@@ -2,6 +2,7 @@
 // The search page, the trends page and the public API share this code.
 
 import { e, nl2br } from './util.js';
+import { hiddenUsersSql, hiddenUsersParams } from './relations.js';
 
 export const TREND_WINDOW_DAYS = 7;
 const TREND_SCAN_LIMIT = 2000;
@@ -90,21 +91,27 @@ function trendWords(text) {
  * Hashtags need one post. Words and phrases need two posts.
  * A trend with more posts, likes and comments comes first.
  */
-export async function getTrends(env, { limit = 10, days = TREND_WINDOW_DAYS } = {}) {
+export async function getTrends(env, { limit = 10, days = TREND_WINDOW_DAYS, viewerId = null } = {}) {
   const size = Math.max(1, Math.min(50, Math.trunc(Number(limit)) || 10));
   const windowDays = Math.max(1, Math.min(90, Math.trunc(Number(days)) || TREND_WINDOW_DAYS));
   const since = new Date(Date.now() - windowDays * 86400 * 1000).toISOString();
+  const params = [since];
+  let hiddenClause = '';
+  if (viewerId) {
+    hiddenClause = ` AND ${hiddenUsersSql('p.user_id')}`;
+    params.push(...hiddenUsersParams(viewerId));
+  }
 
   const { results } = await env.DB.prepare(
     `SELECT p.id, p.content, p.created_at,
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes,
             (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments
      FROM posts p
-     WHERE p.created_at >= ?
+     WHERE p.created_at >= ?${hiddenClause}
      ORDER BY p.created_at DESC
      LIMIT ${TREND_SCAN_LIMIT}`
   )
-    .bind(since)
+    .bind(...params)
     .all();
 
   const stats = new Map();

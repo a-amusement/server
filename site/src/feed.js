@@ -3,6 +3,7 @@
 import { e, nl2br, timeAgo, avatarHtml, postImageUrl, nowIso, verifiedBadge } from './util.js';
 import { isModerator } from './auth.js';
 import { linkifyContent } from './trends.js';
+import { hiddenUsersSql, hiddenUsersParams } from './relations.js';
 
 export const FEED_PAGE_SIZE = 30;
 
@@ -52,6 +53,11 @@ async function fetchRowsByIds(env, ids, viewerId = null) {
   const params = [];
   const viewerColumn = viewerColumns(viewerId, params);
   const marks = ids.map(() => '?').join(',');
+  let hiddenClause = '';
+  if (viewerId) {
+    hiddenClause = `${hiddenUsersSql('u.id')} AND `;
+    params.push(...hiddenUsersParams(viewerId));
+  }
   const { results } = await env.DB.prepare(
     `SELECT p.id, p.user_id, p.content, p.image_path, p.created_at, p.updated_at,
             p.repost_of_id, p.quote_post_id,
@@ -62,7 +68,7 @@ async function fetchRowsByIds(env, ids, viewerId = null) {
             ${viewerColumn}
      FROM posts p
      JOIN users u ON u.id = p.user_id
-     WHERE p.id IN (${marks})`
+     WHERE ${hiddenClause}p.id IN (${marks})`
   )
     .bind(...params, ...ids)
     .all();
@@ -136,14 +142,20 @@ export async function fetchPostById(env, postId, viewerId = null) {
 
 // Comments of one post, oldest first, with the actions this viewer can use.
 export async function fetchPostComments(env, postId, viewer = null) {
+  const params = [postId];
+  let hiddenClause = '';
+  if (viewer && viewer.id) {
+    hiddenClause = ` AND ${hiddenUsersSql('u.id')}`;
+    params.push(...hiddenUsersParams(viewer.id));
+  }
   const { results } = await env.DB.prepare(
     `SELECT c.id, c.user_id, c.content, c.created_at, u.username, u.display_name, u.avatar_path, u.verified, u.role
      FROM comments c
      JOIN users u ON u.id = c.user_id
-     WHERE c.post_id = ?
+     WHERE c.post_id = ?${hiddenClause}
      ORDER BY c.created_at ASC`
   )
-    .bind(postId)
+    .bind(...params)
     .all();
   return (results || []).map((row) => ({
     id: Number(row.id),
@@ -202,6 +214,16 @@ export async function fetchPosts(env, { limit = FEED_PAGE_SIZE, beforeCreatedAt 
     // Older posts than the last one on the page. Time and id together keep paging stable.
     where.push('(p.created_at < ? OR (p.created_at = ? AND p.id < ?))');
     params.push(beforeCreatedAt, beforeCreatedAt, beforeId);
+  }
+  if (viewerId) {
+    // Hide posts from accounts the viewer blocked or muted, plus reposts of their posts.
+    where.push(hiddenUsersSql('u.id'));
+    params.push(...hiddenUsersParams(viewerId));
+    where.push(`(p.repost_of_id IS NULL OR EXISTS (
+      SELECT 1 FROM posts rp JOIN users ru ON ru.id = rp.user_id
+      WHERE rp.id = p.repost_of_id AND ${hiddenUsersSql('ru.id')}
+    ))`);
+    params.push(...hiddenUsersParams(viewerId));
   }
 
   let sql = `

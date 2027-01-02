@@ -1123,6 +1123,72 @@ html[data-scheme="dark"] .theme-icon-dark {
   color: var(--text);
 }
 
+.profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
+.block-btn.is-blocking {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border-strong));
+}
+
+.mute-btn.is-muted {
+  color: var(--text);
+}
+
+/* Blocked and muted account lists in Settings. */
+#blocked-muted h3 {
+  margin: 1rem 0 0.25rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.relation-list {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.relation-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.relation-row:last-child {
+  border-bottom: 0;
+}
+
+.relation-person {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.relation-person .avatar {
+  width: 36px;
+  height: 36px;
+}
+
+.relation-person a {
+  color: var(--text);
+}
+
+.relation-person a:hover {
+  text-decoration: underline;
+}
+
+.relation-person .muted {
+  display: block;
+  font-size: 0.85rem;
+}
+
 /* Follower and following list pages. */
 .follow-list-head h1 {
   margin: 0.15rem 0 0;

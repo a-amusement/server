@@ -19,6 +19,10 @@ export function apiDocsPage(user, csrf, origin) {
     ['GET', '/api/v1/users/{username}/following', 'Accounts an account follows. Query: limit.'],
     ['POST', '/api/v1/users/{username}/follow', 'Follow an account. Needs a token.'],
     ['DELETE', '/api/v1/users/{username}/follow', 'Unfollow an account. Needs a token.'],
+    ['POST', '/api/v1/users/{username}/block', 'Block an account. Needs a token.'],
+    ['DELETE', '/api/v1/users/{username}/block', 'Unblock an account. Needs a token.'],
+    ['POST', '/api/v1/users/{username}/mute', 'Mute an account. Needs a token.'],
+    ['DELETE', '/api/v1/users/{username}/mute', 'Unmute an account. Needs a token.'],
     ['GET', '/api/v1/search', 'Search people and posts. Query: q, type, limit, cursor.'],
     ['GET', '/api/v1/trends', 'Trending hashtags and topics from the last 7 days. Query: limit.'],
     ['GET', '/api/v1/posts', 'Newest posts. Query: username, limit, cursor.'],
@@ -202,6 +206,17 @@ curl "${base}/api/v1/users/luma/following?limit=20"`)}
         </div>
 
         <div class="profile-card">
+            <h2>Blocks and mutes</h2>
+            <p>Block an account to stop follows and replies between you. A block removes follows both ways. Neither account can follow or reply to the other while the block stays. Posts and comments stay hidden from both accounts.</p>
+            <p>Mute an account to hide their posts and comments from you only. A mute does not remove follows, and it does not tell the other account.</p>
+            ${code(`curl -X POST "${base}/api/v1/users/luma/block" -H "Authorization: Bearer $AA_TOKEN"
+curl -X DELETE "${base}/api/v1/users/luma/block" -H "Authorization: Bearer $AA_TOKEN"
+curl -X POST "${base}/api/v1/users/luma/mute" -H "Authorization: Bearer $AA_TOKEN"
+curl -X DELETE "${base}/api/v1/users/luma/mute" -H "Authorization: Bearer $AA_TOKEN"`)}
+            <p><code>POST</code> blocks or mutes, and <code>DELETE</code> removes it. The answer is <code>{"ok":true,"blocked":true}</code> or <code>{"ok":true,"muted":true}</code>. You cannot block or mute yourself: the answer is <code>400</code>. A follow request between blocked accounts answers <code>403</code> with code <code>blocked</code>.</p>
+        </div>
+
+        <div class="profile-card">
             <h2>Verified checkmarks</h2>
             <p>User objects, post authors, comment authors and notification actors have a <code>verified_badge</code> field. It tells you which checkmark to show next to the name:</p>
             <table class="api-table">
@@ -345,7 +360,7 @@ curl -X DELETE "${base}/api/v1/posts/682/repost" -H "Authorization: Bearer $AA_T
                     <tr><td>201</td><td>The post or comment was created.</td></tr>
                     <tr><td>400</td><td>Bad input, for example an empty post or a long text.</td></tr>
                     <tr><td>401</td><td>No token, or a token that is wrong or revoked.</td></tr>
-                    <tr><td>403</td><td>The token may not do this, for example delete another person's post or comment.</td></tr>
+                    <tr><td>403</td><td>The token may not do this, for example delete another person's post or comment, or follow a blocked account.</td></tr>
                     <tr><td>404</td><td>No such post, user or path.</td></tr>
                     <tr><td>405</td><td>Wrong method for this path.</td></tr>
                     <tr><td>429</td><td>Too many requests. Wait for the seconds in <code>Retry-After</code>.</td></tr>
